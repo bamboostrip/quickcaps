@@ -1,0 +1,179 @@
+{
+  "$schema": "https://cdn.jsdelivr.net/gh/quickcaps/community@main/schemas/keymap.schema.json",
+  "version": "1.0",
+  "custom_modifiers": { "caps": { "alias": "cx", "tap": { "action": "toggle_caps_lock" } } },
+  "layers": [
+    {
+      "id": "quickcaps_1_0_win",
+      "name": "QuickCaps 1.0 (Windows)",
+      "activation": { "type": "base" },
+      "on_miss": "pass_to_os",
+      "bindings": {
+        "cx-space": "enter",
+        "cx-enter": "end enter",
+        "cx-shift-,": {
+          "action": "show_preferences"
+        },
+        "cx-shift-/": {
+          "action": "edit_keymap"
+        },
+        "cx-e": "up",
+        "cx-d": "down",
+        "cx-alt-e": "up*5",
+        "cx-alt-d": "down*5",
+        "cx-s": "left",
+        "cx-f": "right",
+        "cx-alt-s": "left*5",
+        "cx-alt-f": "right*5",
+        "cx-a": "ctrl-left",
+        "cx-g": "ctrl-right",
+        "cx-alt-a": "ctrl-left*5",
+        "cx-alt-g": "ctrl-right*5",
+        "cx-p": "home",
+        "cx-;": "end",
+        "cx-alt-p": "ctrl-home",
+        "cx-alt-;": "ctrl-end",
+        "cx-i": "shift-up",
+        "cx-k": "shift-down",
+        "cx-alt-i": "shift-up*5",
+        "cx-alt-k": "shift-down*5",
+        "cx-j": "shift-left",
+        "cx-l": "shift-right",
+        "cx-alt-j": "shift-left*5",
+        "cx-alt-l": "shift-right*5",
+        "cx-h": "shift-ctrl-left",
+        "cx-.": "shift-ctrl-right",
+        "cx-alt-h": "shift-ctrl-left*5",
+        "cx-alt-.": "shift-ctrl-right*5",
+        "cx-n": "ctrl-left shift-ctrl-right",
+        "cx-alt-n": "home shift-end",
+        "cx-u": "shift-home",
+        "cx-o": "shift-end",
+        "cx-alt-u": "shift-ctrl-home",
+        "cx-alt-o": "shift-ctrl-end",
+        "cx-w": "backspace",
+        "cx-r": "delete",
+        "cx-alt-w": "ctrl-backspace",
+        "cx-alt-r": "ctrl-delete",
+        "cx-[": "shift-home backspace",
+        "cx-/": "shift-end delete",
+        "cx-alt-[": "shift-ctrl-home backspace",
+        "cx-alt-/": "shift-ctrl-end delete",
+        "cx-backspace": "end shift-home backspace",
+        "cx-alt-backspace": "ctrl-a backspace",
+        "cx-x": {
+          "action": "clipboard_cut",
+          "slot": "1"
+        },
+        "cx-c": {
+          "action": "clipboard_copy",
+          "slot": "1"
+        },
+        "cx-v": {
+          "action": "clipboard_paste",
+          "slot": "1"
+        },
+        "cx-shift-v": {
+          "action": "clipboard_paste_plain",
+          "slot": "1"
+        },
+        "cx-alt-x": {
+          "action": "clipboard_cut",
+          "slot": "2"
+        },
+        "cx-alt-c": {
+          "action": "clipboard_copy",
+          "slot": "2"
+        },
+        "cx-alt-v": {
+          "action": "clipboard_paste",
+          "slot": "2"
+        },
+        "cx-alt-shift-v": {
+          "action": "clipboard_paste_plain",
+          "slot": "2"
+        },
+        "cx-1": {
+          "action": "activate_window",
+          "slot": "1"
+        },
+        "cx-alt-1": {
+          "action": "bind_window",
+          "slot": "1"
+        },
+        "cx-2": {
+          "action": "activate_window",
+          "slot": "2"
+        },
+        "cx-alt-2": {
+          "action": "bind_window",
+          "slot": "2"
+        },
+        "cx-3": {
+          "action": "activate_window",
+          "slot": "3"
+        },
+        "cx-alt-3": {
+          "action": "bind_window",
+          "slot": "3"
+        },
+        "cx-4": {
+          "action": "activate_window",
+          "slot": "4"
+        },
+        "cx-alt-4": {
+          "action": "bind_window",
+          "slot": "4"
+        },
+        "cx-5": {
+          "action": "activate_window",
+          "slot": "5"
+        },
+        "cx-alt-5": {
+          "action": "bind_window",
+          "slot": "5"
+        },
+        "cx-6": {
+          "action": "activate_window",
+          "slot": "6"
+        },
+        "cx-alt-6": {
+          "action": "bind_window",
+          "slot": "6"
+        },
+        "cx-7": {
+          "action": "activate_window",
+          "slot": "7"
+        },
+        "cx-alt-7": {
+          "action": "bind_window",
+          "slot": "7"
+        },
+        "cx-8": {
+          "action": "activate_window",
+          "slot": "8"
+        },
+        "cx-alt-8": {
+          "action": "bind_window",
+          "slot": "8"
+        },
+        "cx-9": {
+          "action": "activate_window",
+          "slot": "9"
+        },
+        "cx-alt-9": {
+          "action": "bind_window",
+          "slot": "9"
+        },
+        "cx-0": {
+          "action": "activate_window",
+          "slot": "10"
+        },
+        "cx-alt-0": {
+          "action": "bind_window",
+          "slot": "10"
+        }
+      }
+    }
+  ]
+}

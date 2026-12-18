@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish Windows installer
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify release tag matches Cargo version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $cargo = Get-Content -LiteralPath Cargo.toml -Raw -Encoding UTF8
+          if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"\s*$') {
+            throw 'Could not read workspace version from Cargo.toml'
+          }
+          $expected = "v$($Matches[1])"
+          if ($env:GITHUB_REF_NAME -ne $expected) {
+            throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version $expected"
+          }
+
+      - name: Run unit tests
+        run: cargo test --workspace --locked
+
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue
+          if (-not $makensis) {
+            $makensis = @(
+              (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
+              (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+            ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          }
+          if (-not $makensis) {
+            throw 'makensis.exe was not found after installing NSIS'
+          }
+          $env:MAKENSIS = $makensis
+          Write-Host "Using NSIS compiler: $makensis"
+          & .\installer\build.ps1
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem -LiteralPath dist -Filter 'QuickCaps-*-setup.exe' -File)
+          if ($installer.Count -ne 1) {
+            throw "Expected exactly one installer, found $($installer.Count)"
+          }
+          $hash = (Get-FileHash -LiteralPath $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installer[0].Name)" | Set-Content -LiteralPath 'dist\SHA256SUMS.txt' -Encoding ascii
+          Get-Content -LiteralPath 'dist\SHA256SUMS.txt'
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickCaps-Windows-x64
+          path: |
+            dist/QuickCaps-*-setup.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $installer = @(Get-ChildItem -LiteralPath dist -Filter 'QuickCaps-*-setup.exe' -File)[0]
+          $assets = @($installer.FullName, (Join-Path (Resolve-Path 'dist').Path 'SHA256SUMS.txt'))
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "QuickCaps $tag" --generate-notes --verify-tag
+          }

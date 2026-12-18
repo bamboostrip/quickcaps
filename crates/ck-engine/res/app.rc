@@ -1,0 +1,34 @@
+// 任务管理器「名称」列读的是 VERSIONINFO 的 FileDescription。
+// 版本资源一律用纯 ASCII "QuickCaps"，避免代码页/字体差异导致乱码。
+#pragma code_page(65001)
+
+1 ICON "app.ico"
+
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          0x40004L
+FILETYPE        0x1L
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName",      "QuickCaps"
+            VALUE "FileDescription",  "QuickCaps"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "QuickCaps"
+            VALUE "LegalCopyright",   "QuickCaps"
+            VALUE "OriginalFilename", "QuickCaps.exe"
+            VALUE "ProductName",      "QuickCaps"
+            VALUE "ProductVersion",   "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

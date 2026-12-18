@@ -1,0 +1,132 @@
+// QuickCaps · Advanced example configuration
+// Covers: custom modifiers / automatic app layers / when clauses / tap-hold / long press / key sequences / Command Pad
+// Copy to %APPDATA%\QuickCaps\keymap.jsonc to apply (saving hot-reloads)
+{
+  "$schema": "https://cdn.jsdelivr.net/gh/quickcaps/community@main/schemas/keymap.schema.json",
+  "version": "1.0",
+  "general": {
+    // shell_action / hotstring / wrap / action_sequence require experimental actions
+    "experimental_actions": true,
+    "key_sequence_timeout_ms": 1000,
+    "tap_timeout_ms": 200
+  },
+  "vars": {
+    "apps_terminal": ["windowsterminal.exe"],
+    "apps_editor": ["code.exe", "notepad.exe"]
+  },
+
+  // Custom modifiers: caps uses alias cx; tapping Space sends space, and holding it enables sx-* Ctrl-style bindings
+  "custom_modifiers": {
+    "caps": {
+      "alias": "cx",
+      "tap": { "action": "toggle_caps_lock" }
+    },
+    "space": {
+      "alias": "sx",
+      "physical_key": "space",
+      "tap": { "action": "send_keys", "keys": "space" }
+    }
+  },
+
+  "layers": [
+    {
+      "id": "base",
+      "name": "base",
+      "activation": { "type": "base" },
+      "on_miss": "pass_to_os",
+      "enabled": true,
+      "bindings": {
+        "cx-h": "move_left",
+        "cx-j": "move_down",
+        "cx-k": "move_up",
+        "cx-l": "move_right",
+        "cx-u": "move_left_words",
+        "cx-o": "move_right_words",
+        "cx-i": "move_to_line_beginning",
+        "cx-p": "move_to_line_end",
+        "cx-n": "delete_word",
+        "cx-m": "delete_word_forward",
+        "cx-y": "select_current_word",
+        "cx-c": { "action": "clipboard_copy", "slot": "1" },
+        "cx-x": { "action": "clipboard_cut", "slot": "1" },
+        "cx-v": { "action": "clipboard_paste", "slot": "1" },
+        "cx-r": "extra_clipboard_paste",
+        "cx-a": { "action": "send_keys", "keys": "ctrl-a" },
+        "cx-f": { "action": "wrap_selected_text_with_chars", "chars": "()" },
+        "cx-;": "toggle_caps_lock",
+        "cx-e": "edit_keymap",
+        "cx-f1": "show_cheat_sheet",
+        "cx-f2": "show_preferences",
+        "cx-f3": "show_command_pad",
+
+        // Tap / hold
+        "cx-f4": {
+          "type": "tap_hold",
+          "tap": "show_cheat_sheet",
+          "hold": "show_keyboard_map",
+          "threshold_ms": 220
+        },
+        // Long press only; a short press keeps the original f6 key
+        "cx-f6": {
+          "type": "long_press",
+          "short": "f6",
+          "long": "show_app_info",
+          "threshold_ms": 450
+        },
+        // Key sequence: press g with cx first, then a bare g
+        "cx-g g": "show_preferences",
+        // Common Shift + arrow combinations
+        "cx-shift-h": "select_left",
+        "cx-shift-l": "select_right",
+
+        // Holding Space acts as Ctrl-style alias: sx-a corresponds to the original ^a / Ctrl+A
+        "sx-a": "ctrl-a",
+
+        "cx-1": { "action": "bind_window", "slot": "1" },
+        "cx-2": { "action": "bind_window", "slot": "2" },
+        "cx-[": { "action": "layer_push", "target": "nav" },
+
+        // Only active in terminals; $ref references vars, and when.action overrides the default action
+        "cx-q": {
+          "action": "shell_action",
+          "command": "wt.exe",
+          "when": {
+            "apps": { "$ref": "/vars/apps_terminal" },
+            "action": { "action": "shell_action", "command": "wt.exe" }
+          }
+        }
+      }
+    },
+    {
+      "id": "nav",
+      "name": "nav",
+      "activation": { "type": "manual" },
+      "on_miss": "block",
+      "enabled": true,
+      "bindings": {
+        "1": { "action": "activate_window", "slot": "1" },
+        "2": { "action": "activate_window", "slot": "2" },
+        ";": "layer_pop"
+      }
+    },
+    {
+      // Layer activated automatically when the foreground app is VS Code / Notepad (no manual push needed)
+      "id": "editor",
+      "name": "editor",
+      "activation": {
+        "type": "auto_app",
+        "apps": { "$ref": "/vars/apps_editor" }
+      },
+      "on_miss": "pass_to_os",
+      "enabled": true,
+      "bindings": {
+        "u": "delete_line",
+        "o": "show_preferences",
+        "d": {
+          "action": "action_sequence",
+          "actions": ["delete_all", "hotstring:hello from 快键 QuickCaps"]
+        }
+      }
+    }
+  ]
+}

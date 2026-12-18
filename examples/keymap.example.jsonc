@@ -1,0 +1,171 @@
+{
+  "custom_modifiers": {},
+  "general": {
+    "capslock_as_modifier": true,
+    "experimental_actions": false,
+    "key_sequence_timeout_ms": 1000,
+    "long_press_ms": 450,
+    "tap_timeout_ms": 200
+  },
+  "layers": [
+    {
+      "activation": "manual",
+      "items": [
+        {
+          "action": "shell:notepad",
+          "keys": "ctrl+alt+t"
+        },
+        {
+          "action": "move_left",
+          "keys": "h"
+        },
+        {
+          "action": "move_down",
+          "keys": "j"
+        },
+        {
+          "action": "move_up",
+          "keys": "k"
+        },
+        {
+          "action": "move_right",
+          "keys": "l"
+        },
+        {
+          "action": "move_left_words",
+          "keys": "u"
+        },
+        {
+          "action": "move_right_words",
+          "keys": "o"
+        },
+        {
+          "action": "move_to_line_beginning",
+          "keys": "i"
+        },
+        {
+          "action": "move_to_line_end",
+          "keys": "p"
+        },
+        {
+          "action": "select_current_word",
+          "keys": "y"
+        },
+        {
+          "action": "delete_word",
+          "keys": "n"
+        },
+        {
+          "action": "delete_word_forward",
+          "keys": "m"
+        },
+        {
+          "action": "move_to_page_beginning",
+          "keys": ","
+        },
+        {
+          "action": "move_to_page_end",
+          "keys": "."
+        },
+        {
+          "action": "clipboard_copy",
+          "keys": "c"
+        },
+        {
+          "action": "clipboard_cut",
+          "keys": "x"
+        },
+        {
+          "action": "clipboard_paste",
+          "keys": "v"
+        },
+        {
+          "action": "^a",
+          "keys": "a"
+        },
+        {
+          "action": "extra_clipboard_paste",
+          "keys": "r"
+        },
+        {
+          "action": {
+            "chars": "()",
+            "type": "wrap_selected_text_with_chars"
+          },
+          "keys": "f"
+        },
+        {
+          "action": "toggle_caps_lock",
+          "keys": ";"
+        },
+        {
+          "action": "edit_keymap",
+          "keys": "e"
+        },
+        {
+          "action": "layer_push:nav",
+          "keys": "["
+        },
+        {
+          "action": "bind_window:1",
+          "keys": "1"
+        },
+        {
+          "action": "bind_window:2",
+          "keys": "2"
+        },
+        {
+          "action": "bind_window:3",
+          "keys": "3"
+        },
+        {
+          "action": "show_cheat_sheet",
+          "keys": "f1"
+        },
+        {
+          "action": "show_preferences",
+          "keys": "f2"
+        },
+        {
+          "action": "hidden",
+          "keys": "space"
+        },
+        {
+          "action": "show_keyboard_map",
+          "keys": "f4"
+        }
+      ],
+      "name": "base",
+      "on_miss": "pass",
+      "type": "base"
+    },
+    {
+      "activation": "manual",
+      "items": [
+        {
+          "action": "shell:notepad",
+          "keys": "ctrl+alt+t"
+        },
+        {
+          "action": "activate_window:1",
+          "keys": "1"
+        },
+        {
+          "action": "activate_window:2",
+          "keys": "2"
+        },
+        {
+          "action": "activate_window:3",
+          "keys": "3"
+        },
+        {
+          "action": "layer_pop",
+          "keys": ";"
+        }
+      ],
+      "name": "nav",
+      "on_miss": "block",
+      "type": "normal"
+    }
+  ]
+}

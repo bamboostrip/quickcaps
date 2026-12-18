@@ -1,0 +1,21 @@
+# Rust / Cargo 构建产物
+/target/
+**/*.rs.bk
+*.pdb
+
+# Tauri 生成物（tauri CLI 每次构建都会重写）
+/crates/ck-ui/gen/schemas/
+
+# 安装包输出目录
+/dist/
+
+# 日志
+*.log
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

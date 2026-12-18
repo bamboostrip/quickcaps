@@ -1,0 +1,31 @@
+快键 QuickCaps 使用说明
+=========================
+
+一、这是什么
+  CapsLock 当修饰键（别名 cx）、层、窗口槽位、
+  剪贴板槽位、which-key 键序列、速查表、命令面板、应用规则。
+
+二、怎么用
+  1. 启动后托盘出现图标，CapsLock 变成修饰键：
+       按住 CapsLock + h    选词（shift-ctrl-left）
+       按住 CapsLock + e/d  上下移动
+       按住 CapsLock + s/f  左右移动
+       按住 CapsLock + space 回车
+     单独轻按 CapsLock 还是原来的 CapsLock 开关。
+  2. 更多动作（速查表、命令面板、剪贴板槽位、窗口槽位）可以在
+     偏好设置 → 键位里自行绑定，保存即热重载。
+  3. 单击托盘图标打开偏好设置；暂停/恢复、退出在
+     偏好设置 → 通用 → 运行状态里。
+
+三、配置在哪
+  %APPDATA%\QuickCaps\keymap.jsonc      键位（保存即热重载）
+  %APPDATA%\QuickCaps\schemes\*.jsonc   键位方案（可多套切换）
+  %APPDATA%\QuickCaps\logs\             日志
+  偏好设置 → 键位，可以直接编辑并保存。
+
+四、卸载
+  开始菜单 → 快键 QuickCaps → 卸载 快键 QuickCaps
+  卸载时会问要不要一起删掉 %APPDATA%\QuickCaps 里的用户数据。
+
+五、系统要求
+  Windows 10/11 x64，需要 WebView2 运行时（安装包会自动检测并安装）。

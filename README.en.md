@@ -1,0 +1,239 @@
+> Language: [中文](README.md) | English
+
+# QuickCaps (Rust + Tauri 2)
+
+**QuickCaps** is a Windows keyboard enhancement tool: **CapsLock as a modifier** + layers + custom key mappings + window bindings + clipboard history + cheat sheet / HUD / keyboard map.
+
+```
+quickcaps/
+├─ assets/                    # SVG icon sources
+├─ Cargo.toml                 # workspace
+├─ crates/
+│  ├─ ck-core/                # Shared models: keymap schema / key DSL / 49 actions / IPC protocol
+│  ├─ ck-engine/              # Engine → produces QuickCaps.exe
+│  │   src/win.rs             #   Hand-written Win32 FFI (no windows crate dependency)
+│  │   src/hook.rs            #   WH_KEYBOARD_LL + CapsLock state machine
+│  │   src/dispatch.rs        #   Actions → SendInput / windows / clipboard
+│  │   src/shell.rs           #   Tray + clipboard watcher + configuration hot reload
+│  │   src/server.rs          #   axum WebSocket IPC (/qxe /qxb /qxf)
+│  │   src/store.rs           #   SQLite: kv_storage + clipboard history
+│  └─ ck-ui/                  # UI → produces QuickCapsUI.exe (Tauri 2 + WebView2)
+│      web/                   #   Static frontend (preferences / cheat sheet / HUD / Toast / clipboard)
+│      capabilities/          #   Tauri permissions
+└─ tools/makeicons.js         # Generates icons (zero-dependency PNG/ICO encoder)
+```
+
+## 0. Download and Install
+
+- [GitHub Releases](https://github.com/bamboostrip/quickcaps/releases/latest) provides the Windows installer `QuickCaps-1.0.0-setup.exe` and `SHA256SUMS.txt`.
+- The installer is per-user under `%LOCALAPPDATA%\Programs\QuickCaps` and does not require administrator privileges. After launch, configuration lives in `%APPDATA%\QuickCaps\`.
+- Requirements: Windows 10/11 and the WebView2 Runtime. If WebView2 is missing, setup runs the bundled official Microsoft bootstrapper.
+
+## 1. Build
+
+```powershell
+git clone https://github.com/bamboostrip/quickcaps.git
+cd quickcaps
+
+# Build both artifacts in one pass
+cargo build --release
+
+# Artifacts
+#   target\release\QuickCaps.exe     ← engine (stays resident in the tray)
+#   target\release\QuickCapsUI.exe   ← UI
+```
+
+> Requirements: Rust 1.77+ with the MSVC toolchain, Windows 10/11, and the WebView2 Runtime.
+> Node/pnpm are not required: the frontend is made up of static assets and `cargo build` embeds them directly in `QuickCapsUI.exe`.
+> Unit tests: `cargo test --workspace` (currently 62 Rust `#[test]` functions); see [tests/README.en.md](tests/README.en.md) for the full test inventory.
+> Building the installer also requires NSIS 3.x: put `makensis.exe` on `PATH` or point the `MAKENSIS` environment variable at it. The GitHub Actions Release workflow runs the tests, builds the installer, and publishes the release artifacts automatically.
+
+## 2. Run
+
+```powershell
+# Start the engine (a tray icon appears; CapsLock immediately becomes a modifier)
+.\target\release\QuickCaps.exe
+
+# Open preferences (you can also click the tray icon)
+.\target\release\QuickCaps.exe --show
+
+# Pause/resume and quit: tray context menu, or Preferences → General → Running State
+# You can also quit from the command line when an instance is already running
+.\target\release\QuickCaps.exe --quit
+```
+
+> Tray icon: **left-click** opens preferences, **right-click** opens the native menu
+> (Open Preferences / Edit Keymap / Cheat Sheet / Clipboard History / Keyboard Map / Command Pad / Pause·Resume / Start at Login / Open Config Folder / View Logs / IPC Debug / About / Quit).
+> The icon is restored automatically after explorer restarts; the menu follows the application theme (dark in dark mode).
+>
+> Debugging: **Advanced → Debug → Open IPC Debug** (or **IPC Debug** in the tray menu) shows request traffic,
+> `/qxf` event pushes, and current WebSocket sessions; you can also enter a route manually and send a `/qxe` request.
+
+Run directly during development:
+
+```powershell
+cargo run -p ck-engine          # Engine; logs to the console and %APPDATA%\QuickCaps\logs\quickcaps.log
+cargo run -p ck-ui              # UI (with the engine already running; reads the port from socket.json automatically)
+```
+
+## 3. Configuration (`%APPDATA%\QuickCaps\keymap.jsonc`)
+
+**Configuration file format** (`$schema` / `version` / `custom_modifiers` / `vars` / `layers[].bindings`).
+On first run, the 78 default bindings from `quickcaps_1.0.windows.jsonc` are written automatically. Saving triggers a hot reload.
+
+```jsonc
+{
+  "$schema": "https://cdn.jsdelivr.net/gh/quickcaps/community@main/schemas/keymap.schema.json",
+  "version": "1.0",
+  "custom_modifiers": { "caps": { "alias": "cx", "tap": { "action": "toggle_caps_lock" } } },
+  "vars": { "apps_terminal": ["windowsterminal.exe", "powershell.exe"] },
+  "layers": [
+    {
+      "id": "quickcaps_1_0_win",
+      "name": "QuickCaps 1.0 (Windows)",
+      "activation": { "type": "base" },       // base | manual | auto_app
+      "on_miss": "pass_to_os",                 // continue | block | pass_to_os
+      "enabled": true,
+      "bindings": {
+        "cx-h": "shift-ctrl-left",                          // Plain string = key sequence
+        "cx-space": "enter",
+        "cx-alt-1": { "action": "bind_window", "slot": "1" },
+        "cx-1":     { "action": "activate_window", "slot": "1" },
+        "cx-c":     { "action": "clipboard_copy", "slot": "1" },
+        "cx-v":     { "action": "clipboard_paste", "slot": "1" },
+        "cx-shift-'": { "action": "shell_action", "command": "start https://quickcaps.com" },
+
+        // which-key: a trailing `>` marks a prefix; the block contains continuation keys (continuation keys are "bare keys" and do not inherit cx)
+        "cx-m>": {
+          "j": { "action": "activate_window", "slot": "1", "label": "Go to window 1" },
+          "c>": { "1": { "action": "clipboard_paste", "slot": "1", "label": "Paste slot 1" } }
+        },
+        // Flat notation, equivalent to the nested block above
+        "cx-y p": { "action": "show_preferences", "label": "Preferences" },
+
+        // Switch actions by foreground app ($ref references vars)
+        "cx-a": { "action": "send_keys", "keys": "ctrl-left",
+                  "when": { "apps": { "$ref": "/vars/apps_terminal" }, "action": "ctrl-left" } }
+      }
+    }
+  ]
+}
+```
+
+### Key Syntax
+
+| Notation | Meaning |
+|---|---|
+| `cx-h` | Alias prefix from `custom_modifiers` (hold CapsLock) + key |
+| `ctrl-shift-left` | Join multiple modifiers with `-` (`cmd` is equivalent to `win` on Windows) |
+| `down*5` | Repeat 5 times (maximum 100) |
+| `(ctrl-[ f)*5` | Repeat a group |
+| `"end enter"` | Space-separated = multi-segment sequence |
+| `cx-m>` | Prefix block (which-key); continuation keys are bare keys |
+
+### Five Binding Forms
+
+```jsonc
+"cx-1": "activate_window"                          // Direct action
+"tab": { "type": "mod_tap", "tap": "tab" }          // Tap = tab; hold = original key
+"backspace": { "type": "long_press", "short": "backspace", "long": "ctrl-backspace", "threshold_ms": 500 }
+"f4": { "type": "tap_hold", "tap": "show_cheat_sheet", "hold": "show_keyboard_map" }
+"cx-g": { "type": "complex", "hold": "…", "double_tap": "…" }   // Hold / double-tap
+```
+
+### Action Types (`ActionTagged`)
+
+`send_keys{keys}` · `clipboard_copy|cut|paste|paste_plain{slot}` · `bind_window|activate_window{slot}` ·
+`layer_push|toggle|swap{target}` · `layer_pop` · `shell_action{command}` · `hotstring{text}` ·
+`wrap_selected_text_with_chars{chars}` · `action_sequence{actions}` · `noop` · and no-argument actions such as `show_preferences`.
+
+## 4. Default Key Mappings (CapsLock held)
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `h j k l` | Left / Down / Up / Right | `u o` | Previous word / Next word |
+| `i p` | Start of line / End of line | `, .` | Start of page / End of page |
+| `y` | Select current word | `n m` | Delete word (backward / forward) |
+| `c x v` | Copy / Cut / Paste | `a` | Select all |
+| `r` | Paste from clipboard history | `f` | Wrap selection with `()` |
+| `1 2 3` | Bind window | `[` → `1/2/3` | Enter the nav layer, then activate the window |
+| `;` | Toggle CapsLock capitalization | `e` | Edit keymap |
+| `f1 / f2 / f3` | Cheat sheet / Preferences / Command Pad | `space` | Ctrl while held, space when tapped |
+
+## 5. UI (Design System)
+
+The UI uses **Bulma + Buefy**, the `quickcaps-funkey` font, and Material Design Icons.
+The complete design system lives in (`crates/ck-ui/web/theme/`):
+
+```
+theme/quickcaps.css                              727 KB  Bulma+Buefy+theme tokens+font declarations
+theme/materialdesignicons-webfont.*.woff2       394 KB  MDI icons
+theme/quickcaps-funkey.regular.*.ttf             4.5 KB  Body font
+theme/SourceCodePro-VariableFont_wght.*.ttf     204 KB  Monospace font
+theme/quickcaps-icons.*.svg                        16 KB  Icon sprite
+```
+
+Theme tokens (`:root`, dark by default; `html[data-theme=light]` for light):
+
+```css
+--primary:#0e72b4  --success:#16833c  --danger:#db002c  --warning:#947600
+--background:#111  --background-2:#191919  --border:#424242  --border-light:#343434
+--text:#e8e8e8     --text-mute:#949494    --text-strong:#fff  --code-background:#343434
+```
+
+Preferences skeleton (`preferences.css`):
+
+```css
+.layout__side { position:fixed; top:0; left:0; width:220px; padding:1.5rem .75rem;
+                border-right:1px solid var(--border-light) }
+.layout__main { position:absolute; top:0; left:220px; right:0; height:100vh;
+                padding:1.5rem; overflow:auto }
+```
+
+Window inventory (√ = implemented):
+
+| Window | Status |
+|---|---|
+| Preferences (General / Keymap / Advanced / App Rules / About) | √ |
+| Cheat sheet `cheat-sheet` | √ |
+| Clipboard history `clipboard` | √ |
+| Command Pad `command-pad` | √ |
+| which-key candidate window | √ |
+| Edit keymap `edit-keymap` | √ |
+| Keyboard map `keyboard-map`, HUD, Toast, and About window | √ |
+
+## 6. Installer
+
+```powershell
+installer\build.ps1          # Release build → package schemes/instructions → makensis
+dist\QuickCaps-1.0.0-setup.exe # Artifact (about 4.3 MB)
+```
+
+- Per-user installation to `%LOCALAPPDATA%\Programs\QuickCaps`; no UAC prompt
+- Components: Start Menu shortcut / Desktop shortcut / Start at Login (unchecked by default for silent `/S` installations)
+- WebView2: if it is not detected, Microsoft's official bootstrapper runs silently
+- Uninstall: removes files + shortcuts + registry entries; asks separately about user data (a silent uninstall keeps it)
+- NSIS 3.x is required. `installer\build.ps1` checks `MAKENSIS`, then `makensis.exe` on `PATH`, then the legacy layout at `tools\nsis\Bin\makensis.exe` one level above the repository
+- Pushing a `v*` tag triggers the GitHub Actions Release workflow to run tests, build the installer, and publish the installer plus `SHA256SUMS.txt`
+
+## 7. Multiple Schemes
+
+```
+%APPDATA%\QuickCaps\keymap.jsonc          default scheme (the one edited in Preferences)
+%APPDATA%\QuickCaps\schemes\<name>.jsonc  custom scheme
+```
+
+Preferences → Schemes: check a scheme to activate it; multiple schemes can be active at once.
+Multiple schemes merge layers by `id`, while `custom_modifiers` and `vars` are overridden key by key.
+
+| Route | Purpose |
+|---|---|
+| `/qxe/schemes` | List (name / path / layer count / binding count / validity / which are active) |
+| `/qxe/schemes/active` | Set the active list and hot-reload |
+| `/qxe/schemes/create` | Create (copy the default / blank template) |
+| `/qxe/schemes/delete` | Delete |
+| `/qxe/schemes/open-dir` | Open the scheme directory |
+
+## 8. License
+
+This project is licensed under the [MIT License](LICENSE). The bundled Microsoft WebView2 bootstrapper and third-party frontend assets remain subject to their respective licenses.

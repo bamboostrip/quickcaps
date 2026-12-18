@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>快键 QuickCaps</title>
+    <link rel="icon" type="image/svg+xml" href="theme/quickcaps.svg" />
+    <!-- 设计系统样式表（Bulma + Buefy + 主题 token + 字体） -->
+    <link rel="stylesheet" href="theme/quickcaps.css" />
+    <link rel="stylesheet" href="app.css" />
+    <script src="i18n.js"></script>
+  </head>
+  <body>
+    <script>
+      // 首帧之前定主题，避免浅色下先闪一下深色
+      (function () {
+        var t = null;
+        // 用户在偏好设置里改过的主题优先；新窗口不再沿用进程启动时的旧值。
+        try { t = localStorage.getItem("cx-theme"); } catch (e) {}
+        if (!t) { t = window.__CK_THEME; }
+        if (!t || t === "system") {
+          t = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        }
+        document.documentElement.dataset.theme = t;
+      })();
+    </script>
+    <div id="app"></div>
+    <script src="app.js"></script>
+  </body>
+</html>

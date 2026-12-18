@@ -1,0 +1,10 @@
+[package]
+name = "ck-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "QuickCaps: shared models (keymap schema / key DSL / actions / IPC protocol)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

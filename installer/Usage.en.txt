@@ -1,0 +1,31 @@
+QuickCaps Usage Guide
+=========================
+
+1. What it is
+   CapsLock as a modifier (alias cx), layers, window slots,
+   clipboard slots, which-key sequences, cheat sheet, command pad, and app rules.
+
+2. How to use it
+   1. Once started, a tray icon appears and CapsLock becomes a modifier:
+        Hold CapsLock + h     Select word (shift-ctrl-left)
+        Hold CapsLock + e/d   Move up/down
+        Hold CapsLock + s/f   Move left/right
+        Hold CapsLock + space Enter
+      A single tap of CapsLock still toggles Caps Lock as usual.
+   2. More actions (cheat sheet, command pad, clipboard slots, and window slots) can be
+      bound in Preferences → Keymap; saving hot-reloads them.
+   3. Click the tray icon to open Preferences; pause/resume and quit are in
+      Preferences → General → Running State.
+
+3. Where the configuration lives
+   %APPDATA%\QuickCaps\keymap.jsonc       Keymap (saving hot-reloads it)
+   %APPDATA%\QuickCaps\schemes\*.jsonc    Keymap schemes (multiple schemes can be switched)
+   %APPDATA%\QuickCaps\logs\              Logs
+   Preferences → Keymap lets you edit and save directly.
+
+4. Uninstall
+   Start Menu → QuickCaps → Uninstall QuickCaps
+   Uninstalling asks whether to delete user data in %APPDATA%\QuickCaps as well.
+
+5. System requirements
+   Windows 10/11 x64; requires the WebView2 runtime (the installer detects and installs it automatically).

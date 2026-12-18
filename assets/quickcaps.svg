@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="快键 QuickCaps">
+  <defs>
+    <linearGradient id="qc-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#60a5fa"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="52" fill="url(#qc-bg)"/>
+  <path d="M174 86 A62 62 0 1 0 174 170" fill="none" stroke="#ffffff" stroke-width="22" stroke-linecap="round"/>
+  <path d="M142 66 L106 128 H132 L120 190 L160 118 H134 L152 66 Z" fill="#ffffff"/>
+</svg>
