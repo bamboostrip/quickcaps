@@ -1,0 +1,301 @@
+# NSH API notes (for the QuickCaps UI migration)
+
+Cheat sheet for writing QuickCaps' UI in **NSH (Native Shell) 0.12.0, pure Rust on Windows**.
+Every item was read from the NSH source checkout at `target/nsh-src` (paths below are relative to it) and,
+where marked **runtime-verified**, exercised by `QuickCapsUI.exe` on this machine. Anything not confirmed is
+marked **UNVERIFIED**. Living examples: `crates/ck-ui/src/**`.
+
+Conventions: `prelude` = `nsh_core::prelude::*` (signals, elements, `window()`, `spawn`, `view/text/scroll/image/svg`,
+`px/size/rgb/rgba`, `dark`, `global`, ...). Rust elements are made by a free function (`view()`, `text(..)`,
+`nsh_base::button()`) and configured by chainable setters; **every prop setter takes a value, a signal or a closure**
+(`impl IntoReactive<T>`), so `text(move || format!("{}", s.get()))` re-renders when `s` changes. Listeners are
+closures of the event: `move |text: &str| ..`, or `move || ..` when the event has no data.
+
+## 1. Components, state, effects
+
+| What | API | Where |
+|---|---|---|
+| Component | `#[component] pub fn App() -> impl IntoElement` makes `pub struct App;` (a `Component`: `Root::of::<App>()`, `registry.register::<App>()`) **and** a snake_case constructor `app()` returning a builder element (`.child(app())`, `.content(app)`, setters per prop, `on_<event>` per event) | `crates/nsh-macros/src/lib.rs:1644-1669`; `crates/nsh-core/src/element/component.rs:674` (`Root`) |
+| Signal | `let s = signal(0_u32); s.get(); s.set(1); s.update(|v| *v += 1); s.try_set(..)` | `crates/nsh-core/src/element/reactive.rs:765,1007,1030` |
+| App-wide signal | `global::<MyState>() -> Signal<MyState>` (one per type, `Default` the first time) | `element/ambient.rs:701` |
+| Computed | `let m = computed(|| s.get() * 2);` (`Memo<T>`, `.get()`) | `element/reactive.rs:1118` |
+| Effect | `effect(move || { let v = s.get(); .. });` runs now and on change | `element/reactive.rs:1283` |
+| Untracked read | `untracked(|| s.get())`, `s.get_untracked()` | `element/reactive.rs:1459` |
+| Control flow | `when(cond, || a).otherwise(|| b)`, `each(items, key_fn, |item, index| ..)`, `dynamic(|| ..)` | `element/flow.rs:376,406,241` |
+| Children | `.child(el)`, `.child(Option<Vec<_>>)`, `.children(iter)`; `view()` is a `View` (`Styled` + `ParentElement`) | `element/builder.rs:3634`, `element/flow.rs:197` |
+| Context | `provide_context(x)`, `use_context::<T>()` | prelude |
+
+**Threading rule (important for us).** `run_app` runs the whole app on its own `nsh-ui` thread
+(`crates/nsh-platform-windows/src/app.rs:744-789`); signals, `WindowRef`s and components belong to it (not `Send`).
+Code on other threads (our tokio WebSocket client) talks to it only through channels; a `spawn`ed future on the
+engine thread consumes them (**runtime-verified**: engine events open/close windows in `crates/ck-ui/src/lib.rs`).
+
+## 2. Async work
+
+```rust
+// Runs on the engine thread; ends with the owner it was made under. Writes signals when done.
+spawn(async move {
+    let answer = rx.recv().await;              // tokio::sync channels work here (runtime-agnostic)
+    quote.set(answer);
+});
+// timer(Duration), set_timeout(d, f), set_interval(d, f) are in the prelude.
+// Work off the engine thread: background(..), blocking(..) (prelude).
+// Platform main thread (AppKit status items etc.): run_on_main_thread(|| ..).await (element/ambient.rs:1753).
+```
+Sources: `element/ambient.rs:1705` (`spawn`), rust.md lines 150-158. **Never** use `tokio::time::*` on the
+engine thread (no tokio runtime there); keep timers and tokio on the `ck-ipc` thread (`crates/ck-ui/src/ipc.rs`).
+
+## 3. Elements and styles
+
+```rust
+view().flex_1().flex_col().items_center().justify_center().gap(px(10.0))
+    .px(px(20.0)).py_3().pt_4().pb_2()          // p/px/py/pt/pb/m/mx/my/..., value or closure
+    .w(px(320.0)).h(px(72.0)).min_w(px(100.0))  // sizes
+    .rounded(px(10.0)).bg(move || theme().background)          // Hsla/Rgba/AdaptiveColor or closure
+    .text_color(move || theme().foreground).text_size(px(14.0))
+    .border_1().border_color(move || theme().border)           // border_t_1/border_b_1/border_r_1/...
+    .opacity(move || if on() { 1.0 } else { 0.0 })
+    .hover(|s| s.bg(move || theme().accent)).active(|s| s.opacity(0.6))  // style-refinement callbacks
+    .font_weight(FontWeight::SEMIBOLD).font_family("monospace")
+    .child(text("Hello").text_size(px(17.0)));
+text(move || format!("Count: {}", count.get())).number_of_lines(1);   // reactive string
+scroll().flex_1().child(view().children(rows));                        // element/host.rs:313
+image("asset:/@ck-ui/logo.png").size(px(32.0));                        // element/builder.rs:3655
+svg("data:image/svg+xml,<svg .../>");                                 // element/host.rs:420, feature "svg"
+```
+Sources: `element/builder.rs` (`view` 3634, `text` 3640, `image` 3655; `Styled` trait `element/style.rs:1511`),
+gallery usage `examples/gallery-rs/native/src/shell.rs:155-357`. Colors: `rgb(0x0e72b4)`, `rgba(0xRRGGBBAA)`,
+`hsl/hsla`, `AdaptiveColor::new(light, dark)`, `AdaptiveColor::rgb(light, dark)`, `.opacity(a)`, `Hsla::to_hex()`.
+
+## 4. Presses and base controls (`nsh_base`, unstyled)
+
+Each base component is a props struct + event enum; the macro generates **one setter per `#[prop]` field**
+(snake_case = field name) and **one method per event** (`on_<snake_case_event>`):
+
+```rust
+button().px(px(20.0)).rounded(px(8.0)).bg(move || theme().primary)
+    .disabled(false).selected(sel)                       // ButtonProps: disabled/selected/busy/expanded/...
+    .on_press(move || count.update(|c| *c += 1))         // ButtonEvent::Press (also PressDown/PressUp)
+    .child(text("Tap").text_color(move || theme().primary_foreground));
+checkbox().checked(on).disabled(false).on_change(move |checked: bool| on.set(checked)); // CheckboxEvent::Change
+switch().checked(on).on_change(move |checked: bool| on.set(checked));                  // SwitchEvent::Change
+select().value(value_signal).placeholder("Choose")                                    // SelectProps
+    .items(vec![SelectItem::new("a", "Alpha").group("Letters"), SelectItem::new("b", "Beta")])
+    .on_change(move |value: Option<SharedString>| ..)      // SelectEvent::Change(Option<SharedString>)
+    .on_query_change(|q: SharedString| ..).on_open_change(|open: bool, reason| ..);
+tabs().child(tab().selected(move || tab.get() == 0).on_press(move || tab.set(0)).child(text("General")));
+```
+Sources: `crates/nsh-base/src/{button,checkbox,switch,select,tabs,tab}.rs` (props structs button.rs:9,
+checkbox.rs:10, switch.rs:13, select.rs:234, tabs.rs:28/105; events button.rs:64, select.rs:427, tabs.rs:61).
+The app styles them; the base draws nothing.
+
+## 5. Text input (single-line and multiline): `nsh_core` `Input`
+
+```rust
+input().value(move || text.get()).placeholder("Search...").auto_focus(true)
+    .multiline(true)                                   // multi-line (element/host.rs:878)
+    .on_change(move |s: &str| text.set(s.to_owned()))  // host.rs:970
+    .on_submit(move |s: &str| ..)                      // host.rs:979
+    .keyboard_type(KeyboardType::Search).return_key_type(ReturnKeyType::Search)
+    .submit_behavior(SubmitBehavior::Submit).caret(true);
+```
+Source: `crates/nsh-core/src/element/host.rs:786-979` (re-exported as `nsh_base::input`, `nsh_base::Input`).
+**UNVERIFIED**: IME composition (Chinese input) in `Input` on Windows; the platform has `text_input.rs`,
+`richedit.rs`, `window/characters.rs`, but nobody has typed CJK into it yet.
+
+## 6. Images, SVG, fonts
+
+- `image(src)`: `src` is `ImageSrc` = `From<T: Into<SharedString>>` (URI: `asset:/@crate/file.png`, `file:...`,
+  `data:image/png;base64,...`, remote only with feature `net`) or `From<ImageAsset>` (`element/asset.rs:116-150`).
+  **Bytes**: encode as a `data:` URL yourself; no raw-bytes constructor found (**UNVERIFIED** that none exists).
+- `asset!("logo.png")` embeds at compile time (`ImageAsset { url: "asset:/@<crate>/logo.png", size }`);
+  `registry.assets(assets!())` in `#[native_module]` ships them (`examples/gallery-rs/native/src/assets.rs`).
+- `svg(src)` needs `nsh-core/svg` (we enable it via `nsh-platform-windows`'s `svg`).
+- Fonts: `register_font(..)` (prelude), `FontAsset`/`asset!("fonts/X.ttf")`; theme `font-sans`/`font-mono` pick
+  families by CSS list. **UNVERIFIED** end to end; the web UI used `quickcaps-funkey.ttf` and Source Code Pro.
+
+## 7. Editor (`nsh_base::Editor`, feature `editor`)
+
+`editor()` + `EditorProps` (`crates/nsh-base/src/editor/mod.rs`, exported under `#[cfg(feature = "editor")]`,
+lib.rs:297-315). Off in our Cargo.toml. Enable with `nsh-base = { features = ["editor"] }` **and**
+`nsh-platform-windows = { features = ["editor"] }` (the platform gates the parts it links). **UNVERIFIED** usage.
+
+## 8. Theme
+
+```rust
+let theme = nsh_base::Theme::from_json(include_str!("../theme.json")).expect("valid theme");
+platform::run_app(AppSource::Rust(Root::of::<App>().tokens(theme.into_tokens()).app_id(id)), ..);
+// in components: theme() -> Arc<Theme> (reading subscribes)
+.bg(move || theme().background).text_color(move || theme().muted_foreground)
+theme().radius /* Points */, theme().font_sans /* Option<SharedString> */, theme().color("success"), theme().number("radius-card")
+```
+`theme.json` is shadcn `cssVars`: `{"cssVars":{"theme":{..both..},"light":{..},"dark":{..}}}` with CSS values
+(`#0e72b4`, `oklch(..)`, `var(--primary)`, `6px`, `0.5rem`). Standard tokens: background, foreground, card, popover,
+primary, secondary, muted, accent, destructive, border, input, ring, chart-1..5, sidebar-*, radius, font-sans,
+font-mono; **any other name is an app token** (`theme().color("name")`). Ours maps README §5.
+Sources: `crates/nsh-base/src/theme.rs:68,243,256,269,275,301`; rust.md lines 690-773.
+Appearance: `AppOptions { appearance: Appearance::Dark }` + `Root::appearance(..)`; `dark()` (prelude) reads it
+reactively. `AdaptiveColor` fields follow the appearance natively, so pin the appearance to `CK_THEME` (we do).
+
+## 9. Windows (`nsh_core::element::desktop`)
+
+```rust
+use nsh_core::{desktop::{WindowAttributes, WindowKind, WindowLevel, WindowPointerEvents, WindowPosition,
+                                 WindowFrame, QuitMode},
+                 element::desktop::{window, open_window, current_window, set_quit_mode}};
+let w = window()
+    .id("preferences")                                   // one window per id; key of the saved placement
+    .kind(WindowKind::Normal)                            // defaults for every attribute
+    .parent("main")                                      // owner (dialogs/panels default to the opener)
+    .default_size(size(px(1000.0), px(700.0)))           // content size, points
+    .default_position(WindowPosition::Center)            // At(point) | Center | ParentCenter
+    .title(move || title(locale.get()))                  // value | Signal | closure
+    .attributes(overlay_attrs());                           // see below: no struct literal on non_exhaustive types
+    .on_close_press(|reason: CloseReason| ..).on_open_change(|change: &OpenChange| ..)  // change.open / change.reason
+    .content(|| view().child(text("...")));              // current_window() inside is this window
+let r: Option<WindowRef> = open_window(w);               // from anywhere (handler, task). Same id open -> focuses it!
+
+fn overlay_attrs() -> WindowAttributes {
+    let mut a = WindowAttributes::default();              // non_exhaustive: assign fields, no `..default()`
+    a.taskbar = Some(true);
+    a.level = Some(WindowLevel::Floating);
+    a
+}
+```
+Sources: builder `element/desktop.rs:599-721`, `open_window` 987-1070, `current_window()` 209 ("the window the
+calling code renders in; call it while rendering and keep the handle"), `main_window()` 191 (hidden host ref).
+
+**WindowKind defaults** (`crates/nsh-core/src/desktop/window.rs:546-622`; `WindowAttributes::resolve(kind, &own)` merges overrides):
+
+| kind | frame | resizable/movable | focusable | activate | close on | level | taskbar | notes |
+|---|---|---|---|---|---|---|---|---|
+| Normal | system | yes | yes | yes | press | Normal | yes | |
+| Dialog | system | yes (no min/max) | yes | yes | press, **Escape** | Normal | **no** | owned by a visible app window, else ownerless (`app_window.rs:4113`) |
+| Panel | system | yes (no min/max) | yes | **no** | press | **Floating** | no | "floating without activating" |
+| Popup | **none** | no (no min/max) | yes | yes | press, **Escape, blur** | Floating | no | workspaces: all |
+| Overlay | **none** | no | **no** | **no** | (closable: no) | **AboveDock** | no | transparent, pointer none, no shadow |
+
+**WindowAttributes fields** (all `Option`; `..Default::default()` leaves untouched): title, title_bar
+(TitleBarOptions{style: Default|Hidden, height, controls_offset, controls: System|App}), frame (Default|None),
+min_size, max_size, aspect_ratio, size_to_content, resizable, movable, minimizable, maximizable, closable, focusable,
+activate, close_on_press, close_on_escape, close_on_blur, level (Normal|Floating|AboveDock|DesktopIcon|ScreenSaver),
+taskbar, workspaces, pointer_events (Auto|None|BoxNone), transparent, backdrop, shadow, capture, smooth_wheel, progress.
+(`desktop/window.rs:479-538`; `desktop.rs:300-326` for WindowLevel/WindowFrameStyle.)
+
+**WindowRef** (`element/desktop.rs:244-540`): `id()`, `state() -> Option<WindowState>` (mode, minimized, **visible**,
+focused, bounds, ...; reading subscribes), `set(WindowAttributes)`, `show()` (restores when minimized; never activates
+a window whose `activate` is false), `hide()`, `focus()` (show + front + focus), `close()`, `minimize()`, `restore()`,
+`set_mode(WindowMode)`, `set_bounds(WindowFrame { x, y, width, height, animated })`, `set_placement(..)`, `center(None)`,
+`request_attention(critical)`, `on_close_press(f)`, `on_focus_change(|focused|)`, `on_mode_change`, `on_bounds_change`,
+`on_display_change`. Commands to a closed window do nothing.
+
+**What Windows creates** (`crates/nsh-platform-windows/src/shell.rs:219-287`, test 1545-1559): Panel/Popup/Overlay →
+`WS_EX_TOOLWINDOW` (no taskbar button unless `taskbar: true` → `WS_EX_APPWINDOW`); `focusable:false` →
+`WS_EX_NOACTIVATE`; `pointerEvents:None` → `WS_EX_LAYERED|WS_EX_TRANSPARENT` (click-through); `pointerEvents:BoxNone` →
+`WS_EX_LAYERED` and `crate::box_none` toggles `WS_EX_TRANSPARENT` by hit-test; shown with
+`ShowWindow(hwnd, SW_SHOWNOACTIVATE)` (window.rs:1460); AboveDock/ScreenSaver levels set `WS_EX_TOPMOST` (shell.rs:891-899).
+
+**Overlays need a capability.** `open_window` checks `capabilities.windows` (`element/desktop.rs:1020-1043` →
+`access.rs:2876`): an **undeclared app gets `Capabilities::all()`, which has `overlay: false`** (`access.rs:1395-1417`),
+so `WindowKind::Overlay` or `pointerEvents: None/BoxNone` is **refused** (only a `warn!`: "a window of kind `overlay` is
+not granted ... (overlays need `overlay: true`)"). A pure-Rust app declares it on the root:
+```rust
+let mut caps = nsh_core::access::Capabilities::all();
+let mut grant = nsh_core::access::WindowsGrant::default(); // non_exhaustive: assign, no struct literal
+grant.overlay = true;
+caps.windows = Some(grant);
+Root::of::<App>().capabilities(caps)
+```
+(`element/component.rs:829`; the engine uses `root.capabilities_ref()` as the declared policy, `nsh-engine/src/lib.rs:302-311,
+636-642`.) nsh.json equivalent: `"capabilities": {"windows": {"overlay": true}}` (access.rs:3292).
+**runtime-verified**: with the grant, `--window=hud` opens a transparent, topmost, non-activating window.
+
+**Quit mode.** `QuitMode::{Platform (Windows: quit on last close), LastWindowClosed, Explicit}`;
+`set_quit_mode(QuitMode::Explicit)` from the root keeps the process alive with no windows (`element/desktop.rs:1150-1162`).
+`Root::application(ApplicationOptions{..})` cannot mark it explicit from outside the crate (`quit_mode_set` is private,
+`desktop.rs:87,113`; the engine ignores `quit_mode` without it, `nsh-engine/src/lib.rs:4003-4010`), so call
+`set_quit_mode` in the root component (we do). Related: `quit()`, `on_app_quit(..)` (shutdown cleanup: `run_app` never
+returns on Windows and `Drop` in `main` never runs, windows.md:167-174), `on_quit_request`, `on_last_window_closed`, `on_reopen`.
+
+**Window model v2 (what our root relies on).** A root that does **not** declare `window()` renders into the hidden host
+("the app host never shows", `core/tests/rust_windows.rs:2835`; `element/desktop.rs:182-190`); all user windows come
+from `open_window()`. The core's `LiveWindows` registry is private, so keep your own `id → WindowRef` map and drop
+entries in `on_open_change` when `!change.open` (`crates/ck-ui/src/windows/mod.rs`). Content is rebuilt each time a window opens.
+
+## 10. Running the app (`nsh_platform_windows`)
+
+```rust
+use nsh_platform_windows as platform;
+fn main() -> std::process::ExitCode {
+    platform::run_app(
+        platform::AppSource::Rust(platform::Root::of::<App>().tokens(theme.into_tokens()).app_id("com.cjk.quickcaps-ui")),
+        platform::AppOptions { title: "QuickCaps".into(), app_id: "com.cjk.quickcaps-ui".into(),
+                               size: (1000, 700), appearance: Appearance::Dark,
+                               icon: None /* .ico path; we embed ours via build.rs */, ..Default::default() },
+    )   // never returns on Windows: ends the process with exit(0/1) while the UI thread parks
+}
+```
+Sources: `app.rs:124` (AppSource::{Rust, Bundle, DevServer}), `app.rs:165-260` (AppOptions: trace, fps, asset_base,
+app_id, title, icon, size, transparent, skip_taskbar, appearance, limits, data_dir, cache, storage, notifications,
+login_item, schemes, single_instance, file_types), `app.rs:744` (run_app). `Root` builders: `.tokens(..)`, `.app_id(..)`,
+`.appearance(..)`, `.capabilities(..)`, `.main_window(MainWindowOptions)`, `.application(ApplicationOptions)`,
+`.capabilities_json(&str)` (`element/component.rs:735-930`). `--nsh-unregister` must reach `run_app` if you parse
+args (windows.md:175-181); we only read `--window=`.
+**Resources**: embed manifest + icon + version as a `.res` via `cargo:rustc-link-arg-bins` (`crates/ck-ui/build.rs`,
+`res/app.rc`, `res/app.manifest`; windows.md:140-165): `nsh-platform-windows` loads resource id 1 as the window class
+icon; the manifest gives Common-Controls 6.0 and PerMonitorV2 DPI.
+**UI sets**: `platform::set_ui_sets(vec![nsh_base::registry(), my_crate::registry()])`; the default is nsh/base's
+*core* part only, "enough for a Rust app" (`app.rs:38-105`) — we keep the default.
+`#[native_module("quickcaps/ui")] fn native(registry: &mut Registry) { registry.register::<App>(); }` generates
+`pub fn registry() -> Registry` at the crate root (`crates/nsh-macros/src/native_module.rs`).
+**Assets**: `AppOptions { asset_base: Some(AssetBase::Directory(path)) }` (`app.rs:173`, `image.rs:66`); the gallery
+copies its registered assets next to the exe (`examples/gallery-rs/native/src/main.rs:47-68`).
+nsh.json (`examples/gallery-rs/nsh.json`): name, id, icon{windows}, appearance, theme, rust ".", root "App", plus
+`application.quitMode` and `capabilities` — read by `nsh run/package`, not by `run_app`.
+
+## 11. Testing
+
+```rust
+// [dev-dependencies] nsh-testing = { version = "=0.12.0", default-features = false }, nsh-engine = "=0.12.0"
+let mut app = nsh_testing::Headless::start(nsh_engine::EngineConfig::new(Root::of::<App>())).unwrap();
+app.wait_for("Count: 0").unwrap(); app.press("Tap").unwrap(); app.screen().texts(); // screen.rs:2940
+```
+`nsh_testing::Headless` (default features: no QuickJS) runs the root on the real engine without a window
+(`headless/mod.rs:628`); `open_window` returns `None` there (logs "windows ... open on the desktops only").
+
+## 12. Runtime-verified on this machine (Phase 0, 2026-12-31)
+
+`QuickCapsUI.exe --window=preferences` → visible `NshWindow` "快键 QuickCaps 偏好设置", content 1000×700
+(frame 1016×739), `ex=0x00200100` (window + appwindow); the host window (titled with `AppOptions.title`,
+"QuickCaps") stays `vis=False`; log `已连接到引擎 ws://127.0.0.1:<port>/ws?token=…` (port/token came from
+`socket.json`, no env), then the engine pushed `/qxf/locale` (`界面语言切换: zh-CN`).
+`--window=hud` → `NshWindow` "HUD" at (7,0)-(327,72) = exactly 320×72, frameless,
+`ex=0x082800A8` = `TOPMOST|LAYERED|NOACTIVATE|TRANSPARENT|TOOLWINDOW|NOREDIRECTIONBITMAP`; foreground window
+unchanged. `--window=which-key` → 460×300, same flags; with the pointer over the card the style becomes
+`0x08280088` (TRANSPARENT cleared = clickable), over the empty margin or outside it is `0x082800A8`
+(click-through). A GDI screen grab shows the card composited translucently over VS Code with CJK text fine.
+Note: a process started from a non-foreground parent (our test shell) cannot take the foreground on Windows,
+so the "foreground unchanged" check is only meaningful together with `WS_EX_NOACTIVATE` for overlays.
+
+## 13. Gotchas we hit (Phase 0)
+
+1. `open_window` on an already-open id **focuses** it — never use it to "show" an overlay; keep refs and call `show()`.
+2. Overlays are silently refused without `capabilities.windows.overlay` (only a `warn!` in the log).
+3. `WindowAttributes`/`Capabilities`/`WindowsGrant` are `#[non_exhaustive]`: from another crate **no struct literal at
+   all, not even `..Default::default()`** (E0639). Use `let mut a = WindowAttributes::default(); a.taskbar = Some(true);`
+   (rust.md:182-184 does the same).
+4. `#[native_module]` must sit on a crate-root free `fn(registry: &mut Registry)`; `#[component]` fn names become
+   **unit structs** — `Preferences()` is a compile error, `preferences()` is the element constructor.
+5. rc.exe resolves resource file names against the **current dir**: copy `.rc/.manifest/.ico` into `OUT_DIR` first.
+6. `tokio::sync::{mpsc, oneshot, broadcast}` await fine on the NSH executor (**runtime-verified**); `tokio::time` does not.
+7. Calling `open_window` (or writing any signal) **inside a component body** logs "a signal was written in a component
+   body ... it makes the graph run again from inside a run" (debug builds). Open windows from a `spawn`ed task or a
+   listener; we open the startup window in `spawn(async move { open_startup(..) })`.
+8. `pointerEvents: BoxNone` on the window is not enough for see-through margins: a root view that fills the window
+   takes the pointer everywhere. Mark the root view `.pointer_events(PointerEvents::BoxNone)` too (as
+   `windows/stub.rs` does) — then only views that take the pointer are clickable (**runtime-verified** above).
+9. Windows gives overlays `WS_EX_NOREDIRECTIONBITMAP` + DirectComposition; `GetWindowLongPtr` sampling is the way to
+   check flags — `Get-Process .MainWindowHandle` is set for overlays too, but `cua`/`listApps` do not list ownerless
+   tool windows (and delegated agents cannot get cua app approval); a GDI `CopyFromScreen` grab works instead.
+10. The engine pushes `/qxf/locale` right after the WS handshake; `locale::apply` is idempotent and writes the
+    signal every time (equal values notify nobody).

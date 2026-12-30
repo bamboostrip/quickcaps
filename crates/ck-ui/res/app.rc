@@ -1,0 +1,38 @@
+// QuickCapsUI.exe 的资源：图标、版本信息、应用程序清单。
+// 版本资源一律用纯 ASCII，避免代码页/字体差异导致乱码（同引擎的 res/app.rc）。
+// 清单是 NSH windows.md 要求的那一份（Common-Controls 6.0 + PerMonitorV2 DPI）。
+#pragma code_page(65001)
+
+1 ICON "app.ico"
+
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          0x40004L
+FILETYPE        0x1L
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName",      "QuickCaps"
+            VALUE "FileDescription",  "QuickCaps UI"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "QuickCapsUI"
+            VALUE "LegalCopyright",   "QuickCaps"
+            VALUE "OriginalFilename", "QuickCapsUI.exe"
+            VALUE "ProductName",      "QuickCaps"
+            VALUE "ProductVersion",   "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END
+
+// RT_MANIFEST，资源 id 1（CREATEPROCESS_MANIFEST_RESOURCE_ID）
+1 24 "app.manifest"

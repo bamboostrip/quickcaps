@@ -1,0 +1,17 @@
+{
+  "name": "QuickCaps",
+  "id": "com.cjk.quickcaps-ui",
+  "icon": {
+    "windows": "icons/icon.png"
+  },
+  "appearance": "dark",
+  "theme": "theme.json",
+  "rust": ".",
+  "root": "App",
+  "application": {
+    "quitMode": "explicit"
+  },
+  "capabilities": {
+    "windows": { "overlay": true }
+  }
+}
