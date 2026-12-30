@@ -2,8 +2,11 @@
 //! 设计 token 来自 theme.json（README §5 的深色 / 浅色两套），启动时整份交给 `Root::tokens`。
 //!
 //! 注意 NSH 的 AdaptiveColor 自带 light / dark 两个值，系统切外观时会原生跟随；
-//! 而 QuickCaps 的主题由引擎的 `CK_THEME` 决定，所以这里用固定 Appearance 把它钉死。
+//! 而 QuickCaps 的主题由引擎的 `CK_THEME` 决定，所以启动时用固定 Appearance 把它钉死。
+//! 偏好设置里的「主题」（system / light / dark）在运行时经 [`apply`] 切换：`set_color_scheme`
+//! 改的就是这份 Appearance，主题色、`dark()` 与系统标题栏都原地跟随（见 docs/NSH_API_NOTES.md §15）。
 use nsh_core::platform::Appearance;
+use nsh_core::prelude::set_color_scheme;
 
 /// theme.json 的内容（编译期嵌入，发布包不需要额外文件）。
 pub const JSON: &str = include_str!("../theme.json");
@@ -22,6 +25,35 @@ pub fn is_light() -> bool {
 
 pub fn appearance() -> Appearance {
     if is_light() { Appearance::Light } else { Appearance::Dark }
+}
+
+/// 用户设置里的主题偏好（`general.theme`）规范化为 `system` / `light` / `dark`；其它值按 `system`。
+pub fn parse_pref(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "light" => "light",
+        "dark" => "dark",
+        _ => "system",
+    }
+}
+
+/// 偏好 → NSH Appearance：`system` 跟随系统（Windows 上 NSH 读注册表 AppsUseLightTheme，
+/// 并随 WM_SETTINGCHANGE 更新），其余按字面。
+pub fn appearance_for(pref: &str) -> Appearance {
+    match parse_pref(pref) {
+        "light" => Appearance::Light,
+        "dark" => Appearance::Dark,
+        _ => Appearance::System,
+    }
+}
+
+/// 运行时切换外观（引擎线程调用；任何时刻都可以，侦听器与 spawn 任务里都行）。
+/// 返回实际生效的偏好名。不依赖 CK_THEME，所以设置页改主题后立即生效、无需重启。
+pub fn apply(pref: &str) -> &'static str {
+    let pref = parse_pref(pref);
+    let appearance = appearance_for(pref);
+    log::info!("界面外观切换: {pref} ({appearance:?})");
+    set_color_scheme(appearance);
+    pref
 }
 
 /// 解析 theme.json（shadcn cssVars 格式，叠加在 NSH 默认主题之上）。
@@ -45,5 +77,18 @@ mod tests {
         // 自定义 token 也能按名字取到
         assert!(theme.color("success").is_some(), "success");
         assert!(theme.color("text-mute").is_some(), "text-mute");
+    }
+
+    #[test]
+    fn prefs_normalize_and_map_to_appearance() {
+        assert_eq!(parse_pref("system"), "system");
+        assert_eq!(parse_pref(" Light "), "light");
+        assert_eq!(parse_pref("DARK"), "dark");
+        assert_eq!(parse_pref(""), "system");
+        assert_eq!(parse_pref("weird"), "system");
+        assert_eq!(appearance_for("system"), Appearance::System);
+        assert_eq!(appearance_for("light"), Appearance::Light);
+        assert_eq!(appearance_for("dark"), Appearance::Dark);
+        assert_eq!(appearance_for("nope"), Appearance::System);
     }
 }

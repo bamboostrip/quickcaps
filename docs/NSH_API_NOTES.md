@@ -337,3 +337,48 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
 8. **Engine-side gotcha for tests.** `ui_running()` only knows the engine's *own child* UI, so `/qxe/utils/show-window`
    while a manually started NSH UI is connected also spawns the installed Tauri UI; both receive the events, and
    `EVT_WINDOW_ACTION close` can arrive twice (the Tauri side re-reports it) → window actions must stay idempotent.
+
+## 15. Phase 2a (preferences shell + form widgets, 2026-12-31): what we verified
+
+1. **Runtime appearance switching works on Windows.** `set_color_scheme(Appearance)` (prelude; `element/ambient.rs:1653`)
+   → `Action::Appearance` → `Core::set_appearance` → `MountItem::Appearance` → `nsh-platform-windows/src/system.rs:336`
+   (`set_appearance` re-reads the environment, then `environment_applied` → title bar via `shell::set_color_scheme`,
+   backdrop refresh, chrome repaint). `Appearance::System` resolves against the registry key
+   `HKCU\...\Themes\Personalize\AppsUseLightTheme` (`system.rs:246`) and follows `WM_SETTINGCHANGE`
+   (`settings_changed`). `AdaptiveColor` styles repaint with it, nothing to re-subscribe. **runtime-verified**: a UI
+   launched without `CK_THEME` (dark) went **light**, title bar included, the moment `load_all` applied the saved
+   `general.theme = "system"` on a light-mode machine; `CK_KEEP_THEME=1` skips that apply (screenshots of dark).
+   `theme.rs` now has `parse_pref` / `appearance_for` / `apply`; `PrefsState::apply_settings` only reports
+   "theme changed" because `act()` panics outside a runtime (`executor().expect(..)`, `ambient.rs:362`) — keep
+   `set_color_scheme` on the engine thread (spawn / listener), out of pure model code.
+2. **Alert / confirm dialogs**: `nsh_base::alert_dialog()` (no feature gate) → `.title/.description/.cancel(id,label)/
+   .destructive(id,label)/.action(id,label).show()` returns an `AlertDialogAnswer` (a `Future`) →
+   `Ok(AlertDialogResult { action: Some(id), .. })`. On Windows NSH draws it itself as a card over the window that raised
+   it, else the focused / first window (`mount.rs:957`, `system.rs:3733`); themed, no Win32 TaskDialog. Helpers:
+   `preferences::settings::{alert, confirm}`.
+3. **Inputs**: `input()` is `nsh_base::input` (the prelude exports only the `Input` type); `.placeholder(impl
+   IntoReactive<String>)` (convert `SharedString` with `.to_string()`), `.placeholder_color` / `.caret_color` take
+   `impl Fn() -> Hsla` → `move || color(theme().foreground)` (prelude `color`, resolves for the appearance) or
+   `color(widgets::mute()())`.
+4. **Base controls are really unstyled**: `nsh_base::select` is a composite that expects the app to style and place
+   its trigger / list (`crates/nsh-base/src/select.rs:546`). We built view-based toggle / checkbox / dropdown in
+   `preferences/settings.rs` (dropdown list: `.relative()` parent + `.absolute().top(..).z_index(10)` child,
+   `.shadow([BoxShadow { color: rgba(..).into(), .. }])`).
+5. **Type-level gotchas**: closures passed to several setters are not `Clone` → `Rc<dyn Fn(..)>` and clone the Rc;
+   `impl Fn() -> String` handed to `text()` needs `+ 'static`; one `impl IntoReactive<SharedString>` parameter cannot
+   mix closure types → take `Reactive<SharedString>` (`.into_reactive()`); `Signal::update`'s closure returns `()`
+   (use an outer `let mut`); `futures_util::try_join` takes two futures (nest for four).
+6. **Headless testing gotchas** (`nsh-testing`): `EngineConfig.viewport` is the root size — the default is narrow, so a
+   `flex_1` row label next to a wide trailing control (segmented control, three number fields) is laid out at zero
+   width and `screen().texts()` omits it; set `config.viewport = size(px(1000.0), px(700.0))`. On the default (manual)
+   clock `wait_for` advances virtual time and gives up at once, so a `spawn`ed task's `signal.set` after mount never
+   re-renders (values built by `text(closure)` in a component body are taken at build time): inject test state
+   **synchronously in the root component's body** (`rx.try_recv()` before building the view; NSH logs a debug line
+   about writing a signal in a body, harmless in tests). Split the view (`shell()`) from the data task (`follow`) so the
+   test root can mount the view without the follow task.
+7. **Translation order** (ck-core table + our `preferences/l10n.rs`): ck-core has punctuation-level entries (`（` → ` (`)
+   that would cut our longer entries, and our short words (`设置`) would cut its long ones → `translate_exact` (core) →
+   our longest-first substring table → core `translate` for what is left.
+8. **Screenshots of a Normal window**: `EnumWindows` by PID also returns the hidden host window (class `NshWindow`,
+   titled with `AppOptions.title`, `vis=False`) → match the title; `SetWindowPos(hwnd, 0, 0, 0, w, h, 0x0016)`
+   (NOMOVE|NOZORDER|NOACTIVATE) resizes a resizable window so the whole scroll area fits one `PrintWindow(h, dc, 2)`.
