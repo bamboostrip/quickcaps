@@ -1,0 +1,225 @@
+//! 共享外观件：后续各阶段（速查表、剪贴板、命令面板……）复用的「小窗」外壳、键帽等。
+//! 尺寸、配色都从旧版 `web/app.css` 搬过来（html 根字号 14px，所以 rem × 14 = px）：
+//! - [`overlay_root`]：透明浮层的根视图（不铺底色、BoxNone），只有画了东西的卡片接收指针；
+//! - [`mini`] / [`head`] / [`mini_body`]：旧版 `.mini` / `.mini-head` / `.mini-body`；
+//! - [`mono_tag`] / [`close_button`]：标题行尾部的等宽标签（`.tag.is-light.mono`）与关闭按钮（`.mini-close`）；
+//! - [`kbd`]：键帽；[`empty_hint`]：`.cx-empty` 空提示；[`mono`]：`.mono` 等宽文本；[`hud_shadow`]：HUD 的文字阴影；
+//! - [`tr`]：随语言信号重绘的文案；`foreground` / `strong` / `mute` / `border_light` …：主题 token 的响应式取值。
+//!
+//! 都是普通函数（不是组件）：当元素直接用，颜色一律取 `theme()` 的 token。
+//!
+//! 旧版 CSS 变量 → theme.json token：`--text` = foreground，`--text-strong` / `--code` = text-strong，
+//! `--text-mute` = text-mute，`--text-secondary` ≈ muted-foreground，`--background-2` = card，
+//! `--border` = border，`--border-light` = border-light，`--code-background` = code-background。
+use nsh_base::theme;
+use nsh_core::prelude::*;
+
+use crate::{locale, windows};
+
+/// 旧版 `.mono` 的字体：Source Code Pro → Cascadia Mono → Consolas。NSH 的 `font_family` 只能给一个字体族，
+/// 主题没设 `font-mono` 就用 Windows 自带的等宽 Consolas。
+pub fn mono_family() -> SharedString {
+    theme()
+        .font_mono
+        .clone()
+        .unwrap_or_else(|| "Consolas".into())
+}
+
+/// 主题里按名字取的色（自定义 token 如 `text-mute`），没有就退回前景色。闭包里读主题：换主题即重绘。
+pub fn color(name: &'static str) -> impl Fn() -> AdaptiveColor {
+    move || theme().color(name).unwrap_or_else(|| theme().foreground)
+}
+
+/// 固定色（不随主题）：`0xRRGGBB`，深浅外观一样。
+pub const fn fixed(hex: u32) -> AdaptiveColor {
+    AdaptiveColor::rgb(hex, hex)
+}
+
+/// 正文色（`--text`）。
+pub fn foreground() -> impl Fn() -> AdaptiveColor {
+    move || theme().foreground
+}
+
+/// 强调字色（`--text-strong` / `--code`）。
+pub fn strong() -> impl Fn() -> AdaptiveColor {
+    color("text-strong")
+}
+
+/// 弱化字色（`--text-mute`）。
+pub fn mute() -> impl Fn() -> AdaptiveColor {
+    color("text-mute")
+}
+
+/// 次级字色（`--text-secondary`）。
+pub fn secondary() -> impl Fn() -> AdaptiveColor {
+    move || theme().muted_foreground
+}
+
+/// 常规边框（`--border`）。
+pub fn border() -> impl Fn() -> AdaptiveColor {
+    move || theme().border
+}
+
+/// 浅分隔线（`--border-light`）。
+pub fn border_light() -> impl Fn() -> AdaptiveColor {
+    color("border-light")
+}
+
+/// 键帽底色（`--code-background`）。
+pub fn code_background() -> impl Fn() -> AdaptiveColor {
+    color("code-background")
+}
+
+/// HUD 的文字阴影（`0 1px 3px rgba(0,0,0,.8)`）：HUD 直接画在透明窗口上，没阴影压不住底下的内容。
+pub fn hud_shadow() -> [TextShadow; 1] {
+    [TextShadow {
+        color: rgba(0x000000CC).into(),
+        offset_x: px(0.0),
+        offset_y: px(1.0),
+        radius: px(3.0),
+    }]
+}
+
+/// 透明浮层的根：不铺底色、自身不收指针（BoxNone），只有里面画了东西的视图可点；空白处穿透。
+pub fn overlay_root(child: impl IntoElement) -> AnyElement {
+    view()
+        .flex_1()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(child)
+        .into_element()
+}
+
+/// 旧版 `.mini` 外壳（铺满窗口）：卡片 = 标题行 + 主体。卡片带 92% 不透明的卡片底色、圆角 10、1px 边框。
+pub fn mini(
+    title: impl IntoReactive<SharedString>,
+    trailing: Option<AnyElement>,
+    body: impl IntoElement,
+) -> AnyElement {
+    card().child(head(title, trailing)).child(body).into_element()
+}
+
+/// `.mini` 卡片本身：列向、圆角 10、1px 边框、半透明卡片底色、正文色。
+pub fn card() -> View {
+    view()
+        .flex_1()
+        .flex_col()
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(border())
+        .bg(move || theme().card.opacity(0.92))
+        .text_color(foreground())
+}
+
+/// `.mini-head`：标题（0.85rem，text-strong）+ 弹性空隙 + 可选尾部元素（标签 / 关闭按钮），底部 1px 分隔线。
+pub fn head(title: impl IntoReactive<SharedString>, trailing: Option<AnyElement>) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(7.0))
+        .px(px(11.2))
+        .py(px(7.0))
+        .border_b_1()
+        .border_color(border_light())
+        .child(text(title).text_size(px(11.9)).text_color(strong()))
+        .child(view().flex_1())
+        .children(trailing)
+}
+
+/// `.mini-body`：可滚动的主体，内边距 0.6rem 0.8rem。
+pub fn mini_body(content: impl IntoElement) -> AnyElement {
+    scroll()
+        .flex_1()
+        .px(px(11.2))
+        .py(px(8.4))
+        .child(content)
+        .into_element()
+}
+
+/// 等宽小标签（`.tag.is-light.mono`）：2em 高、圆角 4、muted 底、灰字、0.75rem。
+pub fn mono_tag(content: impl IntoReactive<SharedString>) -> AnyElement {
+    view()
+        .h(px(21.0))
+        .items_center()
+        .px(px(10.5))
+        .rounded(px(4.0))
+        .bg(move || theme().muted)
+        .text_color(secondary())
+        .child(mono(content).text_size(px(10.5)))
+        .into_element()
+}
+
+/// 关闭按钮（`.mini-close`）：22×22，按下即隐藏窗口 `window`（不关闭，下次 show 还在）。
+pub fn close_button(window: &'static str) -> AnyElement {
+    view()
+        .w(px(22.0))
+        .h(px(22.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .bg(border_light())
+        .text_color(secondary())
+        .on_press(move || {
+            if let Err(e) = windows::apply_action(window, "hide") {
+                log::warn!("隐藏窗口 {window} 失败: {e}");
+            }
+        })
+        .child(text("×").text_size(px(13.0)))
+        .into_element()
+}
+
+/// 键帽（`kbd`）：等宽 0.78rem、code 底色、1px 边框、圆角 5、至少 1.6em 宽、文字居中。
+pub fn kbd(key: impl IntoReactive<SharedString>) -> AnyElement {
+    view()
+        .min_w(px(17.5))
+        .items_center()
+        .justify_center()
+        .px(px(4.9))
+        .py(px(1.1))
+        .rounded(px(5.0))
+        .bg(code_background())
+        .border_1()
+        .border_color(border())
+        .text_color(strong())
+        .child(mono(key).text_size(px(10.9)))
+        .into_element()
+}
+
+/// 空状态提示（`.cx-empty`）：居中灰字 0.85rem，上下 2rem、左右 1rem。
+pub fn empty_hint(content: impl IntoReactive<SharedString>) -> AnyElement {
+    view()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .py(px(28.0))
+        .px(px(14.0))
+        .child(text(content).text_size(px(11.9)).text_color(mute()))
+        .into_element()
+}
+
+/// 等宽文本（`.mono`）。
+pub fn mono(content: impl IntoReactive<SharedString>) -> Text {
+    text(content).font_family(move || mono_family())
+}
+
+/// 随语言切换重绘的文案：先读一下语言信号（建立订阅），再按当前语言翻译源串。
+pub fn tr(source: &'static str) -> impl Fn() -> String {
+    move || {
+        locale::signal().get();
+        locale::tr(source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_colors_ignore_appearance() {
+        let white = fixed(0xffffff);
+        assert_eq!(white.light.to_hex(), "#FFFFFF");
+        assert_eq!(white.dark.to_hex(), "#FFFFFF");
+        assert!((white.opacity(0.5).light.a - 0.5).abs() < 1e-6);
+        assert!((white.opacity(0.5).dark.a - 0.5).abs() < 1e-6);
+        assert_eq!(white.light.a, 1.0);
+    }
+}

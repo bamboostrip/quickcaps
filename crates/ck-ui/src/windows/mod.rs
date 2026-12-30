@@ -58,7 +58,7 @@ pub struct WindowSpec {
     pub height: f32,
     /// 叠在 kind 默认值之上的属性。
     pub attributes: fn() -> WindowAttributes,
-    /// 打开时居中（hud / toast / which-key 不居中：位置由引擎之后 set_bounds 决定）。
+    /// 打开时居中（hud / toast 不居中：位置由引擎之后 set_bounds 决定；which-key 旧版就是居中的）。
     pub center: bool,
 }
 
@@ -99,7 +99,7 @@ pub const WINDOWS: &[WindowSpec] = &[
     WindowSpec { name: "keyboard-map", kind: WindowKind::Panel, width: 900.0, height: 560.0, attributes: panel_in_taskbar, center: true },
     WindowSpec { name: "command-pad", kind: WindowKind::Popup, width: 680.0, height: 520.0, attributes: plain, center: true },
     WindowSpec { name: "ipc-debug", kind: WindowKind::Normal, width: 1080.0, height: 720.0, attributes: plain, center: true },
-    WindowSpec { name: "which-key", kind: WindowKind::Overlay, width: 460.0, height: 300.0, attributes: which_key_box_none, center: false },
+    WindowSpec { name: "which-key", kind: WindowKind::Overlay, width: 460.0, height: 300.0, attributes: which_key_box_none, center: true },
     WindowSpec { name: "apps", kind: WindowKind::Normal, width: 860.0, height: 660.0, attributes: plain, center: true },
 ];
 
@@ -373,6 +373,10 @@ mod tests {
         assert_eq!(which.focusable, Some(false));
         assert_eq!(which.activate, Some(false));
         assert!(which.passes_pointer());
+        // 只有 which-key 居中：hud / toast 的位置留给引擎 / 系统
+        assert!(spec("which-key").unwrap().center);
+        assert!(!spec("hud").unwrap().center);
+        assert!(!spec("toast").unwrap().center);
     }
 
     #[test]

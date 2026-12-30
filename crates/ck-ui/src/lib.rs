@@ -17,6 +17,7 @@
 pub mod ipc;
 pub mod locale;
 pub mod theme;
+pub mod widgets;
 pub mod windows;
 
 use nsh_core::{
@@ -55,6 +56,11 @@ pub fn App() -> impl IntoElement {
                     }
                     ipc::EngineEvent::Locale(locale) => {
                         locale::apply(locale);
+                    }
+                    ipc::EngineEvent::Toast { message, duration } => {
+                        // toast 窗口此刻可能还没开：这里统一写文案、开窗（不抢焦点）、排自动隐藏
+                        log::info!("引擎 toast: {message}");
+                        windows::toast::show(message, duration);
                     }
                 }
             }

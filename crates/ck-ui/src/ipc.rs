@@ -3,7 +3,7 @@
 //! 线程模型（与旧版的区别）：NSH 的 `run_app` 在自己的 UI 线程（也就是引擎线程）上跑且永不返回，
 //! 那条线程不能阻塞、也没有 tokio 运行时；所以 tokio 运行时放独立线程，UI 侧只拿一个 [`IpcHandle`]：
 //! - [`IpcHandle::request`] 把请求经无界通道交给 tokio 线程，再等 oneshot 回复（6 秒超时在 tokio 侧扫描）；
-//! - 引擎事件：窗口显隐 / 语言切换走 [`EngineEvent`] 通道（App 根组件在引擎线程上消费，见 lib.rs），
+//! - 引擎事件：窗口显隐 / 语言切换 / toast 走 [`EngineEvent`] 通道（App 根组件在引擎线程上消费，见 lib.rs），
 //!   其余事件原样广播（[`IpcHandle::subscribe`]），各窗口自己挑感兴趣的 path；
 //! - 用的都是 `tokio::sync` 通道，它们不依赖 tokio 运行时，可以在 NSH 的执行器上直接 `.await`。
 //!
@@ -50,6 +50,13 @@ pub enum EngineEvent {
     WindowAction { window: String, action: String },
     /// `/qxf/locale`：已规范化的语言（`zh-CN` / `en-US`）。
     Locale(&'static str),
+    /// `/qxf/toast`：`{message, duration}`。文案引擎已按当前语言生成，界面不再翻译；
+    /// toast 窗口可能还没开，所以要引擎线程立刻处理（见 `windows::toast::show`）。
+    Toast {
+        message: String,
+        /// 毫秒；缺省或 0 由 toast 模块换成默认值。
+        duration: Option<u64>,
+    },
 }
 
 /// UI 侧句柄：任何线程可用（Send + Sync）。
@@ -141,6 +148,13 @@ pub fn route_engine_event(v: &Value) -> Option<EngineEvent> {
         p if p == ck_core::ipc::routes::EVT_LOCALE => data["locale"]
             .as_str()
             .map(|raw| EngineEvent::Locale(ck_core::i18n::normalize(raw))),
+        p if p == ck_core::ipc::routes::EVT_TOAST => data["message"]
+            .as_str()
+            .filter(|message| !message.is_empty())
+            .map(|message| EngineEvent::Toast {
+                message: message.to_owned(),
+                duration: data["duration"].as_u64(),
+            }),
         p if p == ck_core::ipc::routes::EVT_SHOW_WINDOW
             || p == ck_core::ipc::routes::EVT_WINDOW_ACTION =>
         {
@@ -154,6 +168,56 @@ pub fn route_engine_event(v: &Value) -> Option<EngineEvent> {
             })
         }
         _ => None,
+    }
+}
+
+/// which-key / HUD 的一个候选（`candidates[]`，同引擎的 `Candidate`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    /// 整条按键序列（如 `cx-m-a`）。
+    pub keys: String,
+    /// 动作说明。
+    pub label: String,
+    /// 按下这一段之后序列还没完（指向更深层的前缀）。
+    pub is_prefix: bool,
+    /// 下一段要按的键。
+    pub next: String,
+}
+
+/// EVT_KEY_SEQUENCE / `/qxe/key-sequence/status` 的数据：`{matched, candidates, outcome, timeout_active}`。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KeySequence {
+    pub matched: Vec<String>,
+    pub candidates: Vec<Candidate>,
+    pub outcome: String,
+    pub timeout_active: bool,
+}
+
+/// 解析一条按键序列事件 / 状态回复：缺的字段按空处理，不是对象的候选跳过。
+pub fn key_sequence(data: &Value) -> KeySequence {
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default()
+    };
+    KeySequence {
+        matched: strings(&data["matched"]),
+        candidates: data["candidates"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|c| c.is_object())
+                    .map(|c| Candidate {
+                        keys: c["keys"].as_str().unwrap_or_default().to_owned(),
+                        label: c["label"].as_str().unwrap_or_default().to_owned(),
+                        is_prefix: c["is_prefix"].as_bool().unwrap_or(false),
+                        next: c["next"].as_str().unwrap_or_default().to_owned(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        outcome: data["outcome"].as_str().unwrap_or_default().to_owned(),
+        timeout_active: data["timeout_active"].as_bool().unwrap_or(false),
     }
 }
 
@@ -354,12 +418,55 @@ mod tests {
         );
         let locale = json!({"path": "/qxf/locale", "data": {"locale": "en-US"}});
         assert_eq!(route_engine_event(&locale), Some(EngineEvent::Locale("en-US")));
+        // toast：文案必填（空的不弹），duration 原样带走（缺省 → None）
+        let toast = json!({"path": "/qxf/toast", "data": {"message": "hi", "duration": 1200}});
+        assert_eq!(
+            route_engine_event(&toast),
+            Some(EngineEvent::Toast { message: "hi".into(), duration: Some(1200) })
+        );
+        assert_eq!(
+            route_engine_event(&json!({"path": "/qxf/toast", "data": {"message": "x"}})),
+            Some(EngineEvent::Toast { message: "x".into(), duration: None })
+        );
+        assert_eq!(route_engine_event(&json!({"path": "/qxf/toast", "data": {"message": ""}})), None);
+        assert_eq!(route_engine_event(&json!({"path": "/qxf/toast", "data": {"duration": 5}})), None);
         // 其它事件只广播，不进引擎线程通道；空窗口名也忽略
-        assert_eq!(route_engine_event(&json!({"path": "/qxf/toast", "data": {}})), None);
+        assert_eq!(
+            route_engine_event(&json!({"path": "/qxf/layer/changed", "data": {"layer": "nav"}})),
+            None
+        );
         assert_eq!(
             route_engine_event(&json!({"path": "/qxf/show-window", "data": {"window": ""}})),
             None
         );
+    }
+
+    #[test]
+    fn key_sequence_parses_candidates_leniently() {
+        let data = json!({
+            "matched": ["m", 7, "a"],
+            "candidates": [
+                { "keys": "cx-m-a", "label": "全选", "is_prefix": false, "next": "a" },
+                { "keys": "cx-m-b", "label": "加粗", "is_prefix": true },
+                "junk",
+                { "keys": "cx-m-c", "label": "拷贝", "is_prefix": false, "next": "c" }
+            ],
+            "outcome": "InFlight",
+            "timeout_active": true
+        });
+        let seq = key_sequence(&data);
+        assert_eq!(seq.matched, vec!["m".to_owned(), "a".to_owned()]);
+        assert_eq!(seq.outcome, "InFlight");
+        assert!(seq.timeout_active);
+        assert_eq!(seq.candidates.len(), 3, "不是对象的候选跳过");
+        assert_eq!(seq.candidates[0].next, "a");
+        assert!(seq.candidates[1].is_prefix);
+        assert_eq!(seq.candidates[1].next, "", "缺 next 按空");
+        // 空数据 / 空候选（hide_which_key 推的那种）
+        let empty = key_sequence(&json!({"matched": [], "candidates": [], "outcome": "Completed"}));
+        assert!(empty.candidates.is_empty());
+        assert_eq!(empty.outcome, "Completed");
+        assert_eq!(key_sequence(&Value::Null), KeySequence::default());
     }
 
     #[test]

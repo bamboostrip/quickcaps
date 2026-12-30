@@ -299,3 +299,41 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
    tool windows (and delegated agents cannot get cua app approval); a GDI `CopyFromScreen` grab works instead.
 10. The engine pushes `/qxf/locale` right after the WS handshake; `locale::apply` is idempotent and writes the
     signal every time (equal values notify nobody).
+
+## 14. Phase 1 (HUD / toast / which-key, 2026-12-31): patterns we verified
+
+1. **Timers on the engine thread.** `spawn(async move { timer(Duration).await; .. })` works *nested inside an
+   already-`spawn`ed task* (every poll runs under the owner again, `element/ambient.rs:1763-1788`), so the App root
+   task can schedule follow-ups such as the toast auto-hide. `set_timeout(d, f)` is the same thing with
+   `Owner::current()`. Still no `tokio::time` there. **Headless**: `Delay` follows the engine clock; `run_for(d)`
+   needs a manual clock: `let mut c = EngineConfig::new(root); c.clock = nsh_core::time::Clock::manual(SystemTime::now()).with_frames();`
+   before `Headless::start(c)` (**runtime-verified** in `windows/toast.rs` tests).
+2. **Per-window data via broadcast.** Window content is rebuilt on every open, so the component body does
+   `spawn(follow(state))` where `follow` is `async`: `ipc::handle().request(..)` for the initial status, then
+   `let mut rx = handle.subscribe(); loop { match rx.recv().await { Ok(v) => .., Err(Lagged(_)) => continue,
+   Err(Closed) => break } }` writing a `global::<State>()` signal; the task is owned by the window and dies with it.
+   **runtime-verified** against the live engine: the engine's `/qxe/debug/ipc-log` lists our `/qxe/key-sequence/status`
+   and `/qxe/layer-stack` requests, and its `EVT_SHOW_WINDOW` opened our which-key (`引擎要求显示窗口: which-key (show)`).
+3. **Headless state injection.** Signals are written on the engine thread only, so a test component `spawn`s a task
+   that awaits a `tokio::sync::mpsc::UnboundedReceiver<State>` taken from a static; the test stores the receiver and
+   sends *before* `Headless::start`, so the first poll finds the message (no cross-thread wake needed). Never share
+   that static between parallel tests. `#[component]` works on a fn inside `mod tests`; `Root::of::<TestRoot>()`
+   mounts it. Assertions: `app.wait_for("<exact text>")`, `app.shows(..)`, `app.screen().texts()` (CJK fine,
+   ` ApproxTextEngine`).
+4. **Children.** `each(..)` returns *one* `AnyElement` → `.child(each(..))`; `.children(iter)` takes any
+   `IntoIterator`, so `Option<AnyElement>` is a conditional child (`children(opt)`, never `child(opt)`).
+   `FluentBuilder::when(cond, |view| ..)` is decided once (good for "last row without border").
+5. **Fonts / text.** `font_family(impl IntoReactive<SharedString>)` takes **one** family (no CSS list): we use
+   `theme().font_mono` or `"Consolas"`. `TextShadow { color: Color (From<Rgba>/From<Hsla>), offset_x, offset_y, radius: Points }`
+   through `Styled::text_shadow([..])` (prelude). `Hsla` fields are `h/s/l/a` (`.alpha(a)` is a *setter*).
+   `AdaptiveColor::rgb(light, dark)` / `.opacity(f)`; `theme().color("text-mute")` for app tokens.
+6. **Placement.** `default_position(WindowPosition::Center)` puts which-key at exactly the screen centre (460×300 →
+   `(730,390)-(1190,690)` on 1920×1080); overlays without it open at `(7,0)`. All three keep
+   `ex=0x082800A8` (TOPMOST|LAYERED|NOACTIVATE|TRANSPARENT|TOOLWINDOW|NOREDIRECTIONBITMAP) and leave the foreground alone.
+7. **Capturing overlays.** `Graphics.CopyFromScreen` (plain `SRCCOPY`) can omit the DComp overlays — blank grabs
+   at (7,0) while the centred which-key captured fine. `BitBlt(.., SRCCOPY|CAPTUREBLT)` includes them, and
+   `PrintWindow(hwnd, PW_RENDERFULLCONTENT=2)` captures an overlay's own content (transparent background) reliably.
+   `WindowFromPoint` skips layered/transparent overlays (it returns the window below).
+8. **Engine-side gotcha for tests.** `ui_running()` only knows the engine's *own child* UI, so `/qxe/utils/show-window`
+   while a manually started NSH UI is connected also spawns the installed Tauri UI; both receive the events, and
+   `EVT_WINDOW_ACTION close` can arrive twice (the Tauri side re-reports it) → window actions must stay idempotent.
