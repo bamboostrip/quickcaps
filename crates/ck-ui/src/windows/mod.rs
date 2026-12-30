@@ -160,7 +160,7 @@ pub fn window_title(name: &str, locale: &str) -> &'static str {
     }
 }
 
-/// 每个窗口的内容组件（Phase 0 为占位：窗口名 / 语言 / 主题 / 引擎状态）。
+/// 每个窗口的内容组件（command-pad / edit-keymap / ipc-debug 在迁移完成前仍是 Phase 0 占位）。
 fn content(name: &'static str) -> fn() -> AnyElement {
     match name {
         "preferences" => || preferences::preferences().into_element(),

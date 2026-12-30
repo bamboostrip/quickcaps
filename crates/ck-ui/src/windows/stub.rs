@@ -1,5 +1,6 @@
 //! 尚未迁移的各窗口的占位内容（Phase 0）：窗口名 + 当前语言 + 主题 + 窗口 kind + 引擎连接状态。
-//! hud / toast / which-key 已有真实实现（Phase 1），不再走这里。
+//! hud / toast / which-key（Phase 1）、cheat-sheet / clipboard / keyboard-map / app-info / apps（Phase 3）
+//! 已有真实实现，不再走这里；只剩 command-pad / edit-keymap / ipc-debug。
 //! 普通窗口铺主题底色；透明浮层（hud / toast / which-key）根视图不铺底色，只画一张半透明卡片，
 //! 这样一眼能看出窗口确实是透明的。
 use nsh_base::theme;

@@ -433,3 +433,49 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
    `general.key_sequence_timeout_ms=1200`, `tap_timeout_ms=250`, `experimental_actions=false`; one layer
    `QuickCaps 1.0 (Windows)` with 76 items (first: `cx-.` → `shift-ctrl-right`, `cx-0` → `activate_window` slot 10);
    `app-rules` → `{"layers":[]}` (empty state); status valid. The screenshots show exactly these.
+
+## 17. Phase 3 (速查表 / 键盘图 / 剪贴板历史 / 关于 / 应用规则 windows, 2026-12-31): what we verified
+
+1. **Image from a data URL** (`image("data:image/png;base64,..")`) works at runtime: the clipboard thumbnails
+   rendered with `.max_w_full().max_h(px(110.0)).rounded(px(6.0)).object_fit(ResizeMode::Contain)` and kept their
+   aspect ratio — `core/text_measure.rs::image_size` clamps the natural width by the style's max limits and derives
+   the height from the ratio. Nothing to enable; `ImageSrc: From<T: Into<SharedString>>`, a `String` goes straight in.
+2. **Focus at mount**: `nsh_base::input().auto_focus(true)` ("Focused when it appears", `host.rs:935`) focuses the
+   input when the window opens — the caret shows in the PrintWindow capture of the cheat sheet, a Panel shown with
+   `SW_SHOWNOACTIVATE`. `ElementRef::focus()` (`element/element_ref.rs:516`, prelude `element_ref()` +
+   `.element_ref(&r)`) is the imperative variant for later. **Typing for runtime checks**: `SendInput` keystrokes
+   (`KEYEVENTF_UNICODE` and plain VK codes) never reached the input, even with `GetForegroundWindow() == hwnd` and the
+   caret showing (probably dropped as injected input on the way — QuickCaps' `WH_KEYBOARD_LL` hook? unverified);
+   `PostMessageW(hwnd, WM_CHAR, ch, 1)` (what `nsh-platform-windows/src/keymap.rs` tests do) is delivered to the
+   focused input and ran `on_change` → signal → re-render (**runtime-verified**: typed `cx-0` → tag `1 / 76 条`, one
+   row). `SendInput` mouse down/up still works on views (`on_press`), as in Phase 2b.
+3. **Tooltips**: `Interactive::tooltip(impl IntoTooltip)` (`element/builder.rs:2104`; `AnyElement` is `IntoTooltip`,
+   `builder.rs:2022`) wraps the content in a core-made hint overlay (`Tag::Overlay`, `OverlayProp::Hint(500 ms)`,
+   `Placement::Top`, pointer-events none) that the core shows while the pointer rests on the element
+   (`core/overlay.rs:1997-2042`) and hides on leave / press. The content is drawn as it is → style it yourself (we draw
+   a popover card: `theme().popover` bg, 1px border, radius 4, shadow). **runtime-verified** on the keyboard map:
+   hovering a bound key for ~1 s showed「发送按键 ctrl-left」above it, in **its own popup HWND** (`WindowFromPoint`
+   over the tip returned another hwnd) → `PrintWindow` of the main window does not include it, a screen grab does.
+   Headless: the hint overlay is not laid out until shown, so its text is not in `screen().texts()`.
+4. **Headless `screen().texts()` omits input placeholders** (use `screen().matches("text:<placeholder>")`, as the
+   preferences tests do) and hidden overlays.
+5. **Panel windows with `taskbar: true`** (cheat-sheet / keyboard-map / clipboard) open centred with
+   `ex=0x00040108` (WINDOWEDGE|APPWINDOW|TOPMOST) and leave the foreground alone when launched from our shell (which
+   cannot take the foreground anyway, §12). `SetWindowPos(.. 0x0016)` grows them for one tall capture (clipboard
+   476×1620 showed 24+ rows); NSH saves the placement per window id, so resize back before exiting.
+6. **The engine pushes `/qxf/locale` right after the handshake**, so a `CK_LOCALE=en-US` launch is switched back to
+   zh-CN within ~100 ms: English texts can only be checked by unit tests (or with no engine).
+7. Type-level: `BoxShadow { offset_x, offset_y, blur, spread, color, inset }` — every field required (`effects.rs:461`);
+   `Styled::basis(..)` (not `flex_basis`); `nsh_core::geometry::relative(0.45)` for percentage `max_w`; a module-level
+   `fn color(..)` shadows the prelude's `color(AdaptiveColor) -> Hsla` (`element/ambient.rs:428`, private module) →
+   import it under an alias: `use nsh_core::prelude::color as resolve_color;`.
+8. **Keyboard map layout**: the legacy flattened 60 key names into a 14-column CSS grid (rows 3–5 misaligned); we keep
+   each legacy row as one grid row and give the wide keys spans (enter / shift 2, space 6, bottom ctrl 2) so every row
+   sums to 14 (`windows::keyboard_map::ROWS`, tested against the legacy key list). Hint overlays need the action cloned
+   into the closure (`&Value` borrowed from the state does not live `'static`).
+9. Engine comparison (read-only routes ↔ `ui.log`): `/qxe/commands` 76 items in 1 layer ↔ `速查表: 76 条键位，1 个层`;
+   `/qxe/config` base layer `QuickCaps 1.0 (Windows)` with 76 bindings, 37 of them on grid keys ↔ `键盘图: 基础层 …，76 条绑定，
+   37 个键高亮` (the screenshot highlights match); `/qxe/clipboard/list {limit: 80}` → 80 items (34 images, 2 with
+   thumbnails) ↔ `剪贴板历史: 80 条（图片 34，缩略图 2）`. The UI log never records clipboard contents.
+10. Pre-existing NSH debug warning seen with the apps window (same in preferences): "a signal was written in an effect
+    at preferences/apps.rs:283" (the tab's draft-sync effect; debug builds only). Not touched here.

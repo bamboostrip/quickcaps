@@ -13,6 +13,8 @@
 //! `--border` = border，`--border-light` = border-light，`--code-background` = code-background。
 use nsh_base::theme;
 use nsh_core::prelude::*;
+// 本模块自己有个按名字取主题色的 `color(name)`，遮住了 prelude 的 `color(AdaptiveColor) -> Hsla`（按外观解析）：别名引进来
+use nsh_core::prelude::color as resolve_color;
 
 use crate::{locale, windows};
 
@@ -199,6 +201,161 @@ pub fn empty_hint(content: impl IntoReactive<SharedString>) -> AnyElement {
 /// 等宽文本（`.mono`）。
 pub fn mono(content: impl IntoReactive<SharedString>) -> Text {
     text(content).font_family(move || mono_family())
+}
+
+/// `.cx-brand`：品牌行——28×28 圆角 8 的主色方块（旧版是 logo 图，这里画一个「快」）+ 名称（600、text-strong）
+/// + 版本（0.72rem、text-mute）。
+pub fn brand_row(name: impl IntoReactive<SharedString>, version: impl IntoReactive<SharedString>) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.4))
+        .child(
+            view()
+                .size(px(28.0))
+                .rounded(px(8.0))
+                .bg(move || theme().primary)
+                .items_center()
+                .justify_center()
+                .child(
+                    text("快")
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(move || theme().primary_foreground),
+                ),
+        )
+        .child(
+            view()
+                .flex_col()
+                .min_w(px(0.0))
+                .child(
+                    text(name)
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_height(px(15.4))
+                        .text_color(strong()),
+                )
+                .child(text(version).text_size(px(10.1)).text_color(mute())),
+        )
+        .into_element()
+}
+
+/// `.cx-list-item`：列表行（顶对齐、1px 浅边框、圆角 8、卡片底色、下边距 0.45rem）。可点的行由调用方加
+/// `.cursor(Cursor::Pointer)` 与 `.on_press(..)`；旧版 `.cs-row` 就是 `cursor: default`。
+pub fn list_item() -> View {
+    view()
+        .flex_row()
+        .items_start()
+        .gap(px(8.4))
+        .px(px(9.8))
+        .py(px(7.7))
+        .mb(px(6.3))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(border_light())
+        .bg(move || theme().card)
+        .hover(|s| s.border_color(border()))
+}
+
+/// 旧版 `kbdChips` 的切分：空格 → 序列里的各段（chord），`-` → 段内的键；空串丢弃。
+/// `"cx-shift-f1 ctrl-b"` → `[[cx, shift, f1], [ctrl, b]]`。
+pub fn split_chords(keys: &str) -> Vec<Vec<String>> {
+    keys.split(' ')
+        .filter(|chord| !chord.is_empty())
+        .map(|chord| {
+            chord
+                .split('-')
+                .filter(|key| !key.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .collect()
+}
+
+/// `.cs-sep`：两段序列之间的「+」。
+fn chord_sep() -> AnyElement {
+    text("+")
+        .text_size(px(9.8))
+        .text_color(mute())
+        .mx(px(1.4))
+        .into_element()
+}
+
+/// `.cs-keys`：一条键位的键帽（[`split_chords`] 的切分，段间画 `+`）；不收缩、可换行、最宽 45%。
+pub fn kbd_chips(keys: &str) -> AnyElement {
+    let mut chips = Vec::new();
+    for (index, chord) in split_chords(keys).into_iter().enumerate() {
+        if index > 0 {
+            chips.push(chord_sep());
+        }
+        chips.extend(chord.into_iter().map(|key| kbd(key).into_element()));
+    }
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(3.0))
+        .flex_shrink_0()
+        .max_w(nsh_core::geometry::relative(0.45))
+        .children(chips)
+        .into_element()
+}
+
+/// `.cx-meta` 的一行：来源说明 / 序号（0.72rem、text-mute、不换行）。
+pub fn index_badge(content: impl IntoReactive<SharedString>) -> AnyElement {
+    text(content)
+        .text_size(px(10.1))
+        .text_color(mute())
+        .number_of_lines(1)
+        .into_element()
+}
+
+/// `.cx-meta`：列表行右下角的两行（来源说明 + 序号 / 「最近」），右对齐、不收缩。
+pub fn meta_block(meta: impl IntoReactive<SharedString>, badge: impl IntoReactive<SharedString>) -> AnyElement {
+    view()
+        .flex_col()
+        .items_end()
+        .flex_shrink_0()
+        .gap(px(2.0))
+        .child(index_badge(meta))
+        .child(index_badge(badge))
+        .into_element()
+}
+
+/// 搜索框（`.input.is-small`）：高 28、圆角 6、1px 边框、code 底色；`auto_focus` 为真时出现即聚焦
+/// （旧版 `q.focus()`）。`on_change` 收到的是当前整段文本。
+pub fn search_box(
+    placeholder: impl Fn() -> String + 'static,
+    auto_focus: bool,
+    on_change: impl Fn(&str) + 'static,
+) -> AnyElement {
+    let draft = signal(String::new());
+    let value = draft.clone();
+    view()
+        .w_full()
+        .h(px(28.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(border())
+        .bg(code_background())
+        .px(px(9.8))
+        .child(
+            nsh_base::input()
+                .value(move || value.get())
+                .placeholder(move || placeholder())
+                .placeholder_color(move || resolve_color(mute()()))
+                .text_size(px(11.5))
+                .text_color(foreground())
+                .caret_color(move || resolve_color(theme().foreground))
+                .auto_focus(auto_focus)
+                .on_change(move |s: &str| {
+                    draft.set(s.to_owned());
+                    on_change(s);
+                })
+                .flex_1()
+                .h(px(26.0)),
+        )
+        .into_element()
 }
 
 /// 随语言切换重绘的文案：先读一下语言信号（建立订阅），再按当前语言翻译源串。

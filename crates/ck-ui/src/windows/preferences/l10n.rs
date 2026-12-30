@@ -226,6 +226,25 @@ const RAW: &[(&str, &str)] = &[
     ("添加失败: ", "Add failed: "),
     ("层级", "Layer"),
     ("读取应用规则失败", "Failed to read app rules"),
+    // 速查表窗口
+    ("搜索键位 / 动作 / 层…", "Search keys / actions / layers…"),
+    ("{} / {} 条", "{} / {} entries"),
+    ("{} 条", "{} entries"),
+    ("当前版本未提供速查表。请通过 keymap 编辑器查看你当前的快捷键配置。", "The cheat sheet is unavailable in this version. Check your current shortcut configuration in the keymap editor."),
+    ("默认层", "Default Layer"),
+    ("没有匹配的快捷键", "No matching shortcuts"),
+    // 剪贴板历史窗口
+    ("剪贴板历史", "Clipboard History"),
+    ("还没有历史记录", "No history yet"),
+    ("复制一段文字或一张图片试试", "Copy some text or an image to try it"),
+    ("最近", "Newest"),
+    ("（图片）", "(Image)"),
+    ("清空", "Clear"),
+    // 键盘图窗口
+    ("键盘图（基础层）", "Keyboard Map (Base Layer)"),
+    ("高亮 = 基础层已绑定（悬停看动作）", "Highlighted = bound on the base layer (hover to see the action)"),
+    // 应用规则独立窗口
+    ("返回偏好设置", "Back to Preferences"),
 ];
 
 fn table() -> &'static Vec<(&'static str, &'static str)> {
@@ -336,5 +355,20 @@ mod tests {
             fill(&translate_in("en-US", "删除方案 {}？（文件会一起删掉）"), &["vim"]),
             "Delete scheme vim? (The file will be deleted too)"
         );
+    }
+
+    #[test]
+    fn reference_window_texts_translate() {
+        assert_eq!(translate_in("en-US", "搜索键位 / 动作 / 层…"), "Search keys / actions / layers…");
+        assert_eq!(translate_in("en-US", "键盘图（基础层）"), "Keyboard Map (Base Layer)");
+        assert_eq!(translate_in("en-US", "高亮 = 基础层已绑定（悬停看动作）"), "Highlighted = bound on the base layer (hover to see the action)");
+        assert_eq!(translate_in("en-US", "返回偏好设置"), "Back to Preferences");
+        assert_eq!(translate_in("en-US", "（图片）"), "(Image)");
+        // 带占位符的计数：长模板先于短的，更长的既有条目（清空剪贴板历史）不被「清空」拆坏
+        assert_eq!(fill(&translate_in("en-US", "{} / {} 条"), &["1", "3"]), "1 / 3 entries");
+        assert_eq!(fill(&translate_in("en-US", "{} 条"), &["0"]), "0 entries");
+        assert_eq!(translate_in("en-US", "清空"), "Clear");
+        assert_eq!(translate_in("en-US", "清空失败: "), "Clear failed: ");
+        assert_eq!(translate_in("zh-CN", "{} 条"), "{} 条");
     }
 }
