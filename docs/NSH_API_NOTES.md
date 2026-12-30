@@ -382,3 +382,54 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
 8. **Screenshots of a Normal window**: `EnumWindows` by PID also returns the hidden host window (class `NshWindow`,
    titled with `AppOptions.title`, `vis=False`) → match the title; `SetWindowPos(hwnd, 0, 0, 0, w, h, 0x0016)`
    (NOMOVE|NOZORDER|NOACTIVATE) resizes a resizable window so the whole scroll area fits one `PrintWindow(h, dc, 2)`.
+
+## 16. Phase 2b (键位 / 高级 / 应用规则 tabs, 2026-12-31): what we verified
+
+1. **Dropdown popups are `overlay()`s now** (`settings::popup_list`, used by `select` / `select_named`). Pattern:
+   `let trigger = element_ref();` (prelude; `executor()` inside, so call it in a component body),
+   `.element_ref(&trigger)` on the trigger view, then `when(open, move || overlay().anchor(&trigger)
+   .placement(Placement::Bottom).align(Align::Start).offset(px(2.0)).on_press_outside(move |_: &Point<Points>| open.set(false))
+   .child(card))` (`element/host.rs:303`, `host.rs:1422-1562`; the core places it, `core/overlay.rs`). The
+   `ElementRef` is `Copy`; the anchor is resolved when the overlay mounts, so the trigger is already mounted.
+   **runtime-verified** (apps + schemes tabs): the list opens 2px under the trigger, left-aligned, over the rows
+   below; picking an option runs `on_change` and closes it. On Windows NSH shows the overlay in **its own popup
+   HWND** (same process): `WindowFromPoint` over the list returns a different hwnd and `PrintWindow` of the main
+   window does **not** include it — grab the screen (`Graphics.CopyFromScreen` of the window rect) to see it.
+   The trigger does not count as "outside" (`on_press_outside`), so pressing it again just toggles.
+2. **Why not `absolute + z_index`** (the Phase 2a list): the real engine hits children by `stack_rank`
+   (z_index, sticky — `core/measure.rs:1500`, test 1999), but `nsh-testing`'s screen does not model `z_index` at
+   all (`nsh-testing/src/screen.rs::hit_in`: header items, sticky cells, then reverse tree order), so a list that
+   overlaps later siblings fails `press` with *"… is covered: a press there reaches `view:N`"*. Overlays are hit
+   first in that model, so `app.press("<option text>")` works and so does a press elsewhere (`on_press_outside`
+   closes the list and that other control still gets its press). Bonus: an overlay is outside the scroll view's
+   clip, a z-index list was not.
+3. **Headless press gotchas**: `press(text)` needs exactly one match — while the list is open the trigger and the
+   selected option carry the same text, so press the trigger text only when closed, option texts only when open;
+   `screen().texts()` is `Vec<&str>` (`*t == "✓"`, and `texts[i + 1]` is the row after the tick).
+4. **Legacy `stripJsonc` quirks kept on purpose** (`advanced::strip_jsonc`, tested against the regexes): block
+   comments are stripped inside strings too (`"e": "/* x */"` → `"e": ""`), a `//` counts as a comment unless the
+   char before it is `:` (so `http://a//b` is cut at the second `//`), `.` never eats `\r`, and
+   `,(\s*[}\]])` → `$1` means **the whitespace and the bracket stay** (`[1, 2, , ]` → `[1, 2,  ]`; scanning continues
+   after the bracket, which is the same as continuing after the comma). The first port dropped the bracket and
+   the text after it — serde_json then reported "expected `,` or `]`" at the line of the next key.
+5. **Sending a real click to an NSH window** (for runtime checks without `cua`): `PostMessage(WM_LBUTTONDOWN)` is
+   ignored — the Windows backend reads `WM_POINTER*` (`nsh-platform-windows/src/input.rs:508`). What works:
+   foreground it (`keybd_event(VK_MENU)` down/up, then `SetForegroundWindow`, `BringWindowToTop`), check
+   `GetForegroundWindow() == hwnd` and that `WindowFromPoint` at the target is our hwnd (or its popup),
+   `SetCursorPos` to the client point (`ClientToScreen`), then `SendInput` **down and up only**. Do not pass
+   pixel coordinates with `MOUSEEVENTF_ABSOLUTE` (they are 0..65535 normalized; one such click landed at the
+   screen's top-left corner). Put the cursor back afterwards. Helper: `target\ck-click.ps1` (not in git).
+6. **Multiline `Input`** (`nsh_base::input().multiline(true).readonly(b).spell_check(false).auto_correct(false)`
+   in `settings::text_area`): the keymap editor (min 300 / max 420) shows the whole `keymap.jsonc` in monospace
+   with its own scrollbar and the dark code background; the read-only log box is selectable (**runtime-verified**
+   for the editor; the log box only compiles — nobody pressed 查看引擎日志).
+7. `reveal_path(path) -> Answer<Result<(), String>>` (prelude, `element/ambient.rs:1080`) is NSH's
+   "show selected in Explorer"; 配置文件夹 calls it with the path from `/qxe/config/path` and falls back to
+   `/qxe/config/reveal`. **UNVERIFIED at runtime** (would pop up Explorer on the user's desktop).
+8. **Window placement persists**: the preferences window came back at 1016×1620 after an earlier tall capture
+   (NSH saves the placement per window id), so do not assume 1000×700 in screenshots; `SetWindowPos(.. 0x0016)`
+   still resizes it.
+9. Engine values the tabs were compared with (read-only `/qxe/config`, `/qxe/app-rules`, `/qxe/config/status`):
+   `general.key_sequence_timeout_ms=1200`, `tap_timeout_ms=250`, `experimental_actions=false`; one layer
+   `QuickCaps 1.0 (Windows)` with 76 items (first: `cx-.` → `shift-ctrl-right`, `cx-0` → `activate_window` slot 10);
+   `app-rules` → `{"layers":[]}` (empty state); status valid. The screenshots show exactly these.

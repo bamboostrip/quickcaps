@@ -407,6 +407,6 @@ mod tests {
         app.wait_for("未连接").expect("未连接标签");
         let texts = app.screen().texts().join(" | ");
         assert!(texts.contains("尚未连接到引擎"), "{texts}");
-        assert!(texts.contains("（下一阶段实现）"), "占位页: {texts}");
+        assert!(texts.contains("序列与时间参数"), "高级页没连上引擎也能画: {texts}");
     }
 }

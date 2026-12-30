@@ -423,14 +423,15 @@ fn segment_button(
         .into_element()
 }
 
-/// 下拉选择（`.select.is-small`）：触发按钮 + 绝对定位的选项列表（z-index 盖住下方行）。
-/// `options` 的文案是源串（经 l10n 翻译）；`selected` 读当前值；选中回调新值。
+/// 下拉选择（`.select.is-small`）：触发按钮 + 弹出的选项列表（[`popup_list`]：NSH `overlay` 锚在触发按钮下方，
+/// 脱离滚动区裁剪、盖在页面之上）。`options` 的文案是源串（经 l10n 翻译）；`selected` 读当前值；选中回调新值。
 pub fn select(
     options: &'static [(&'static str, &'static str)],
     selected: impl Fn() -> String + 'static,
     on_change: impl Fn(&'static str) + 'static,
 ) -> AnyElement {
     let open = signal(false);
+    let trigger = element_ref();
     let selected: Rc<dyn Fn() -> String> = Rc::new(selected);
     let on_change: Rc<dyn Fn(&'static str)> = Rc::new(on_change);
     let selected_list = selected.clone();
@@ -446,9 +447,9 @@ pub fn select(
     };
     let toggle = open.clone();
     view()
-        .relative()
         .child(
             view()
+                .element_ref(&trigger)
                 .h(px(CONTROL))
                 .items_center()
                 .gap(px(5.0))
@@ -464,27 +465,7 @@ pub fn select(
                 .child(text("▾").text_size(px(8.0)).text_color(widgets::mute()))
         )
         .child(when(open, move || {
-            view()
-                .absolute()
-                .top(px(CONTROL + 2.0))
-                .left(px(0.0))
-                .min_w(px(120.0))
-                .z_index(10)
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(widgets::border())
-                .bg(move || theme().popover)
-                .shadow([BoxShadow {
-                    offset_x: px(0.0),
-                    offset_y: px(4.0),
-                    blur: px(12.0),
-                    spread: px(0.0),
-                    color: rgba(0x00000033).into(),
-                    inset: false,
-                }])
-                .py(px(3.5))
-                .flex_col()
-                .children(options.iter().map(|&(value, label)| {
+            let rows = options.iter().map(|&(value, label)| {
                     let selected = selected_list.clone();
                     let on_change = on_change.clone();
                     let open = open.clone();
@@ -492,7 +473,8 @@ pub fn select(
                         on_change(value);
                         open.set(false);
                     })
-                }))
+                }).collect();
+            popup_list(&trigger, open.clone(), |card| card.min_w(px(120.0)), rows)
         }))
         .into_element()
 }
@@ -515,6 +497,44 @@ fn option_row(
         .on_press(on_press)
         .child(text(move || if selected() { "✓".to_owned() } else { String::new() }).text_size(px(SMALL)).text_color(move || theme().primary).w(px(9.0)))
         .child(text(label).text_size(px(SMALL)).text_color(widgets::foreground()))
+        .into_element()
+}
+
+/// 下拉的弹出列表：NSH 的 `overlay`（核心把它放在锚点——触发按钮——下方 2px、左对齐，脱离父级的布局与裁剪，
+/// 盖在整个页面之上；`nsh_base::select` 的 popup 就是这么做的），不再用 `absolute + z_index`：那样会被滚动区裁掉、
+/// 而且 headless 的命中测试不认 z-index（后画的行会把列表「盖住」，`press` 报 covered）。
+/// 列表或触发按钮之外按下即关闭（`on_press_outside`）。`size` 给卡片定宽 / 限高。
+fn popup_list(
+    anchor: &ElementRef,
+    open: Signal<bool>,
+    size: impl FnOnce(View) -> View,
+    rows: Vec<AnyElement>,
+) -> AnyElement {
+    let outside = open;
+    overlay()
+        .anchor(anchor)
+        .placement(Placement::Bottom)
+        .align(Align::Start)
+        .offset(px(2.0))
+        .on_press_outside(move |_: &Point<Points>| outside.set(false))
+        .child(
+            size(view())
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(widgets::border())
+                .bg(move || theme().popover)
+                .shadow([BoxShadow {
+                    offset_x: px(0.0),
+                    offset_y: px(4.0),
+                    blur: px(12.0),
+                    spread: px(0.0),
+                    color: rgba(0x00000033).into(),
+                    inset: false,
+                }])
+                .py(px(3.5))
+                .flex_col()
+                .children(rows),
+        )
         .into_element()
 }
 
@@ -640,6 +660,231 @@ pub async fn alert(message: String) {
 /// toast（旧版 `toast()`）：源串翻译后交给本地 toast 窗口（同 Phase 1）。
 pub fn toast(message: &str) {
     crate::windows::toast::show(l10n::translate(message), None);
+}
+
+/// 弹一个提示框，但**不再翻译**文案：给「模板已翻译 + 动态值原样」的拼好文本用（旧版 `protect()` 的作用），
+/// 例如 `l10n::tr_format("保存失败: {}", &[&engine_error])`，引擎的错误串再过一遍子串表会被拆坏。
+pub async fn alert_raw(message: String) {
+    let _ = nsh_base::alert_dialog()
+        .title("快键 QuickCaps")
+        .description(message)
+        .action("ok", l10n::translate("确定"))
+        .show()
+        .await;
+}
+
+/// 多行文本区（旧版 `textarea.cx-editor` / `pre#logbox`）：NSH 多行 `Input`，等宽字体、代码底色、圆角 4、1px 边框，
+/// 关闭拼写检查与自动纠错。高度随内容在 `min_h`..`max_h` 之间增长，超出即在框内滚动（RichEdit 自己滚）。
+/// `value()` 读取即订阅：外部重置草稿信号（重新读取 / 恢复默认 / 拉到日志）时文本跟着换；
+/// `readonly` 为真时只能选中复制、不能改（日志框）。`on_change` 报新文本（只读框不会触发）。
+pub fn text_area(
+    value: impl Fn() -> String + 'static,
+    min_h: f32,
+    max_h: f32,
+    readonly: bool,
+    on_change: impl Fn(&str) + 'static,
+) -> AnyElement {
+    view()
+        .w_full()
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(widgets::border())
+        .bg(widgets::code_background())
+        .px(px(8.4))
+        .py(px(7.0))
+        .child(
+            nsh_base::input()
+                .value(value)
+                .multiline(true)
+                .readonly(readonly)
+                .spell_check(false)
+                .auto_correct(false)
+                .on_change(on_change)
+                .font_family(move || widgets::mono_family())
+                .text_size(px(11.2))
+                .line_height(px(15.4))
+                .text_color(widgets::foreground())
+                .caret_color(move || color(theme().foreground))
+                .selection_color(move || color(theme().primary.opacity(0.35)))
+                .w_full()
+                .min_h(px(min_h))
+                .max_h(px(max_h)),
+        )
+        .into_element()
+}
+
+/// 代码编辑框（键位页的 `keymap.jsonc` 编辑器，旧版 `textarea.cx-editor` 的 min-height 300px）：可编辑。
+pub fn code_editor(value: impl Fn() -> String + 'static, on_change: impl Fn(&str) + 'static) -> AnyElement {
+    text_area(value, 300.0, 420.0, false, on_change)
+}
+
+/// 只读日志框（高级页「查看引擎日志」，旧版 `pre#logbox` 的 max-height 240px）：可选可复制，不可编辑。
+pub fn log_box(value: impl Fn() -> String + 'static) -> AnyElement {
+    text_area(value, 28.0, 240.0, true, |_| {})
+}
+
+/// 一排拼接按钮（旧版键位页的层按钮 `.buttons.has-addons`，选中项 primary）：与 [`segmented`] 同样子，
+/// 但选项是运行时数据（层名）——`labels()` 读当前全部选项（配置变了就重画），`selected()` 读选中下标，
+/// 点击回调新下标。层多时自动换行。
+pub fn choice_buttons(
+    labels: impl Fn() -> Vec<String> + 'static,
+    selected: impl Fn() -> usize + 'static,
+    on_pick: impl Fn(usize) + 'static,
+) -> AnyElement {
+    let labels: Rc<dyn Fn() -> Vec<String>> = Rc::new(labels);
+    let selected: Rc<dyn Fn() -> usize> = Rc::new(selected);
+    let on_pick: Rc<dyn Fn(usize)> = Rc::new(on_pick);
+    dynamic(move || {
+        let names = labels();
+        let count = names.len();
+        view()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .children(names.into_iter().enumerate().map({
+                let selected = selected.clone();
+                let on_pick = on_pick.clone();
+                move |(index, name)| {
+                    let selected = selected.clone();
+                    let on_pick = on_pick.clone();
+                    segment_button(
+                        move || name.clone(),
+                        move || selected() == index,
+                        index == 0,
+                        index + 1 == count,
+                        move || on_pick(index),
+                    )
+                }
+            }))
+            .into_element()
+    })
+}
+
+/// 简单表格（旧版 `.table.is-fullwidth.is-narrow`）：`headers` 是 `(列宽, 源文案)`，最后一列吃掉剩余宽度；
+/// `rows` 是每行各格的元素（列数少了就空着）。表头下常规分隔线、行间浅分隔线，格内上下 .25em 内边距。
+pub fn table(headers: &'static [(f32, &'static str)], rows: Vec<Vec<AnyElement>>) -> AnyElement {
+    let columns = headers.len();
+    let count = rows.len();
+    let head = view()
+        .flex_row()
+        .items_center()
+        .border_b_1()
+        .border_color(widgets::border())
+        .pb(px(5.0))
+        .children(headers.iter().enumerate().map(|(index, &(width, label))| {
+            table_cell(
+                index,
+                columns,
+                width,
+                text(l10n::tr(label))
+                    .text_size(px(SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(widgets::secondary())
+                    .into_element(),
+            )
+        }))
+        .into_element();
+    let body = view()
+        .flex_col()
+        .w_full()
+        .children(rows.into_iter().enumerate().map(|(index, cells)| {
+            let last = index + 1 == count;
+            view()
+                .flex_row()
+                .items_center()
+                .py(px(5.0))
+                .map(|v| if last { v } else { v.border_b_1().border_color(widgets::border_light()) })
+                .children(
+                    cells
+                        .into_iter()
+                        .chain(std::iter::repeat_with(|| view().into_element()))
+                        .take(columns)
+                        .enumerate()
+                        .map(|(column, content)| table_cell(column, columns, headers[column].0, content)),
+                )
+                .into_element()
+        }))
+        .into_element();
+    view().flex_col().w_full().child(head).child(body).into_element()
+}
+
+/// 表格的一格：前 n-1 列定宽，最后一列 `flex_1`；右内边距隔开相邻格。
+fn table_cell(index: usize, columns: usize, width: f32, content: AnyElement) -> AnyElement {
+    let cell = view().flex_row().items_center().gap(px(3.5)).min_w(px(0.0)).pr(px(7.0));
+    if index + 1 == columns { cell.flex_1() } else { cell.w(px(width)) }.child(content).into_element()
+}
+
+/// 下拉选择（[`select`] 的动态选项版）：选项是运行时的名字列表（层名、方案名，原样显示不翻译），
+/// 值与文案相同；`selected()` 读当前值，选中回调新值。列表为空时显示占位。
+pub fn select_named(
+    names: impl Fn() -> Vec<String> + 'static,
+    selected: impl Fn() -> String + 'static,
+    on_change: impl Fn(&str) + 'static,
+) -> AnyElement {
+    let open = signal(false);
+    let trigger = element_ref();
+    let names: Rc<dyn Fn() -> Vec<String>> = Rc::new(names);
+    let selected: Rc<dyn Fn() -> String> = Rc::new(selected);
+    let on_change: Rc<dyn Fn(&str)> = Rc::new(on_change);
+    let current = {
+        let selected = selected.clone();
+        move || selected().to_owned()
+    };
+    let toggle = open.clone();
+    view()
+        .w(px(260.0))
+        .child(
+            view()
+                .element_ref(&trigger)
+                .h(px(CONTROL))
+                .items_center()
+                .gap(px(5.0))
+                .px(px(8.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(widgets::border())
+                .bg(widgets::code_background())
+                .cursor(Cursor::Pointer)
+                .hover(|s| s.opacity(0.85))
+                .on_press(move || toggle.update(|o| *o = !*o))
+                .child(
+                    widgets::mono(move || {
+                        let value = current();
+                        if value.is_empty() { l10n::translate("（无）") } else { value }
+                    })
+                    .text_size(px(SMALL))
+                    .text_color(widgets::foreground())
+                    .truncate(),
+                )
+                .child(text("▾").text_size(px(8.0)).text_color(widgets::mute())),
+        )
+        .child(when(open, move || {
+            let selected_list = selected.clone();
+            let rows = names().into_iter().map({
+                    let selected_list = selected_list.clone();
+                    let on_change = on_change.clone();
+                    let open = open.clone();
+                    move |name| {
+                        let label = Rc::new(name);
+                        let shown = label.clone();
+                        let current = label.clone();
+                        let picked = label.clone();
+                        let selected_list = selected_list.clone();
+                        let on_change = on_change.clone();
+                        let open = open.clone();
+                        option_row(
+                            move || shown.as_str().to_owned(),
+                            move || selected_list() == current.as_str(),
+                            move || {
+                                on_change(picked.as_str());
+                                open.set(false);
+                            },
+                        )
+                    }
+                }).collect();
+            popup_list(&trigger, open.clone(), |card| card.w(px(260.0)).max_h(px(200.0)).overflow_hidden(), rows)
+        }))
+        .into_element()
 }
 
 #[cfg(test)]
