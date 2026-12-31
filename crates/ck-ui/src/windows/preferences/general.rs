@@ -13,7 +13,7 @@ pub fn tab(state: Signal<PrefsState>) -> AnyElement {
     view()
         .flex_col()
         .w_full()
-        .gap(px(21.0))
+        .gap(px(22.0))
         .child(settings::page_title(l10n::tr("通用")))
         .child(appearance(state.clone()))
         .child(startup(state.clone()))
@@ -53,7 +53,7 @@ fn appearance(state: Signal<PrefsState>) -> AnyElement {
         spawn(async move {
             if let Err(e) = store::set_settings(serde_json::json!({ "general": { "locale": value } })).await {
                 crate::locale::apply(previous);
-                settings::toast(&l10n::tr_format("语言切换失败: {}", &[&e]));
+                settings::toast_raw(&l10n::tr_format("语言切换失败: {}", &[&e]));
             }
         });
     };
@@ -104,7 +104,7 @@ fn behavior(state: Signal<PrefsState>) -> AnyElement {
                 "cheat_sheet",
                 "is_close_on_caps_up",
                 l10n::tr("速查表随 CapsLock 收起"),
-                l10n::tr("松开别名修饰键时隐藏速查表"),
+                l10n::tr("按住类绑定打开速查表时，松开别名修饰键隐藏（直接快捷键不自动收起）"),
             ),
             settings::toggle_row(
                 "cheat_sheet",
@@ -117,31 +117,32 @@ fn behavior(state: Signal<PrefsState>) -> AnyElement {
 }
 
 /// 一份草稿信号：初值取设置里的数字，设置被别处改了就跟着重置。
-fn number_draft(state: Signal<PrefsState>, ns: &'static str, key: &'static str, default: u32) -> Signal<String> {
-    let read = {
+///
+/// 先在 computed 里收窄到这一个值，再交给 linked_signal：PrefsState 是 global 信号，
+/// 每秒的 tick 都会通知，直接监听它会每秒把正在输入的内容冲掉。
+fn number_draft(
+    state: Signal<PrefsState>,
+    ns: &'static str,
+    key: &'static str,
+    default: u32,
+) -> nsh_core::element::LinkedSignal<String> {
+    let saved = computed({
         let state = state.clone();
-        move || state.with(|s| s.u32(ns, key).unwrap_or(default)).to_string()
-    };
-    let draft = signal(read());
-    effect(move || {
-        let next = read();
-        if next != draft.get_untracked() {
-            draft.set(next);
-        }
+        move || state.with(|s| s.u32(ns, key).unwrap_or(default))
     });
-    draft
+    nsh_core::element::linked_signal(move || saved.get().to_string())
 }
 
 /// 剪贴板三连数字 + 保存：保存时用当前草稿校验，非法弹「保存失败」，成功 toast。
 fn clipboard(state: Signal<PrefsState>) -> AnyElement {
     let max_history = number_draft(state.clone(), "clipboard", "max_history_size", 200);
-    let thumb_w = number_draft(state.clone(), "clipboard", "thumbnail_width", 160);
-    let thumb_h = number_draft(state, "clipboard", "thumbnail_height", 120);
-    let set = |draft: &Signal<String>| {
-        let draft = draft.clone();
+    let thumb_w = number_draft(state.clone(), "clipboard", "thumbnail_width", 320);
+    let thumb_h = number_draft(state, "clipboard", "thumbnail_height", 200);
+    let set = |draft: &nsh_core::element::LinkedSignal<String>| {
+        let draft = *draft;
         move |s: &str| draft.set(s.to_owned())
     };
-    let read = |draft: &Signal<String>| { let draft = draft.clone(); move || draft.get() };
+    let read = |draft: &nsh_core::element::LinkedSignal<String>| { let draft = *draft; move || draft.get() };
     let max_field = settings::number_field(read(&max_history), 110.0, set(&max_history));
     let w_field = settings::number_field(read(&thumb_w), 80.0, set(&thumb_w));
     let h_field = settings::number_field(read(&thumb_h), 80.0, set(&thumb_h));
@@ -151,7 +152,7 @@ fn clipboard(state: Signal<PrefsState>) -> AnyElement {
             let (max, w, h) = match (settings::parse_u32(&max), settings::parse_u32(&w), settings::parse_u32(&h)) {
                 (Some(max), Some(w), Some(h)) => (max, w, h),
                 _ => {
-                    settings::alert(l10n::tr_format("保存失败: {}", &[&l10n::translate("请输入有效的非负整数")])).await;
+                    settings::alert_raw(l10n::tr_format("保存失败: {}", &[&l10n::translate("请输入有效的非负整数")])).await;
                     return;
                 }
             };
@@ -161,7 +162,7 @@ fn clipboard(state: Signal<PrefsState>) -> AnyElement {
             .await
             {
                 Ok(_) => settings::toast("剪贴板设置已保存"),
-                Err(e) => settings::alert(l10n::tr_format("保存失败: {}", &[&e])).await,
+                Err(e) => settings::alert_raw(l10n::tr_format("保存失败: {}", &[&e])).await,
             }
         });
     };
@@ -231,7 +232,7 @@ fn runtime(state: Signal<PrefsState>) -> AnyElement {
                     });
                     settings::toast(if paused { "已暂停" } else { "已启用" });
                 }
-                Err(e) => settings::toast(&l10n::tr_format("暂停切换失败: {}", &[&e])),
+                Err(e) => settings::toast_raw(&l10n::tr_format("暂停切换失败: {}", &[&e])),
             }
         });
     };

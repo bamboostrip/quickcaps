@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use nsh_core::prelude::*;
+use tokio::sync::mpsc;
 
 use crate::widgets;
 
@@ -30,6 +31,47 @@ thread_local! {
     static GENERATION: Cell<u64> = Cell::new(0);
 }
 
+/// 待隐藏请求 (generation, duration_ms)：计时任务由根组件持有，不随触发 toast 的窗口销毁。
+type ToastRequest = (u64, u64);
+type RequestSlot = Option<(mpsc::UnboundedSender<ToastRequest>, Option<mpsc::UnboundedReceiver<ToastRequest>>)>;
+static REQUESTS: parking_lot::Mutex<RequestSlot> = parking_lot::Mutex::new(None);
+
+fn request_tx() -> mpsc::UnboundedSender<ToastRequest> {
+    REQUESTS
+        .lock()
+        .get_or_insert_with(|| {
+            let (tx, rx) = mpsc::unbounded_channel();
+            (tx, Some(rx))
+        })
+        .0
+        .clone()
+}
+
+/// 取走隐藏请求的接收端（只有根组件拿）。
+pub fn take_requests() -> Option<mpsc::UnboundedReceiver<ToastRequest>> {
+    request_tx();
+    REQUESTS.lock().as_mut().and_then(|slot| slot.1.take())
+}
+
+/// 根组件里的 toast 计时循环：每个请求起一个归根组件的计时任务，到点时只有最新一代才隐藏。
+/// 之前计时任务挂在触发 toast 的窗口上，窗口一关/切换标签页计时就被取消，toast 会一直留在屏幕上。
+pub async fn run_requests(mut requests: mpsc::UnboundedReceiver<ToastRequest>) {
+    while let Some(mut latest) = requests.recv().await {
+        // 合并已经排队的请求：只保留最新的 (generation, duration)。
+        // 不能只把旧的丢掉——那样最新 toast 的隐藏计时会丢失，toast 会一直留在屏幕上。
+        while let Ok(next) = requests.try_recv() {
+            latest = next;
+        }
+        let (generation, ms) = latest;
+        spawn(async move {
+            timer(Duration::from_millis(ms)).await;
+            if GENERATION.with(|g| g.get()) == generation {
+                super::hide("toast");
+            }
+        });
+    }
+}
+
 /// 全局文案信号（引擎线程）。
 pub fn message() -> Signal<ToastMessage> {
     global::<ToastMessage>()
@@ -42,14 +84,9 @@ pub fn show(text: String, duration: Option<u64>) {
         g.set(g.get().wrapping_add(1));
         g.get()
     });
-    // 先排计时再开窗：窗口没开成（headless / 被拒）时到点的 hide 也只是空操作
-    spawn(async move {
-        timer(Duration::from_millis(duration_ms(duration))).await;
-        // 期间又来了新 toast：这次到点不算，由新计时负责
-        if GENERATION.with(|g| g.get()) == generation {
-            super::hide("toast");
-        }
-    });
+    // 计时请求交给根组件：即使触发 toast 的窗口随后关闭，toast 也会按时隐藏。
+    // 窗口没开成（headless / 被拒）时到点的 hide 也只是空操作。
+    let _ = request_tx().send((generation, duration_ms(duration)));
     if let Err(e) = super::apply_action("toast", "show") {
         log::warn!("显示 toast 失败: {e}");
     }

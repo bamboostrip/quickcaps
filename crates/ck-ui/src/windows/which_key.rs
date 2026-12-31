@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 use crate::{
     ipc::{self, Candidate},
     widgets,
+    windows::preferences::l10n,
 };
 
 /// 浮层当前显示的状态（全局信号，引擎线程读写）。
@@ -101,13 +102,14 @@ async fn follow(state: Signal<WkState>) {
     let Some(handle) = ipc::handle() else {
         return;
     };
+    // 先订阅再拉状态：避免两者之间到达的 key-sequence 事件被丢掉。
+    let mut events = handle.subscribe();
     if let Ok(v) = handle
         .request(ck_core::ipc::routes::KEY_SEQUENCE_STATUS, Value::Null)
         .await
     {
         state.update(|s| s.apply_status(&v));
     }
-    let mut events = handle.subscribe();
     loop {
         match events.recv().await {
             Ok(v) if v["path"] == ck_core::ipc::routes::EVT_KEY_SEQUENCE => {
@@ -137,6 +139,8 @@ pub fn WhichKey() -> impl IntoElement {
 /// 候选列表：随状态整块重画（数据量很小，重建最省事，也不用维护行键）。
 fn candidate_list(state: Signal<WkState>) -> AnyElement {
     dynamic(move || {
+        // 切换语言时候选说明要重画。
+        crate::locale::signal().get();
         let s = state.get();
         if !s.loaded {
             return widgets::empty_hint(widgets::tr("等待按键…"));
@@ -165,9 +169,10 @@ fn item(group: WkGroup, last: bool) -> AnyElement {
         labels,
         prefix,
     } = group;
+    // 引擎候选说明是中文源串，英文界面下按当前语言翻译。
+    let labels: Vec<String> = labels.iter().map(|label| l10n::translate(label)).collect();
     let more = prefix.then(|| {
-        text("›")
-            .text_size(px(11.2))
+        widgets::icon(widgets::ICON_CHEVRON_RIGHT, 12.0)
             .text_color(widgets::mute())
             .into_element()
     });
@@ -175,7 +180,7 @@ fn item(group: WkGroup, last: bool) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(8.4))
-        .py(px(4.9))
+        .py(px(6.0))
         .px(px(2.8))
         .when(!last, |row| {
             row.border_b_1().border_color(widgets::border_light())
@@ -184,7 +189,8 @@ fn item(group: WkGroup, last: bool) -> AnyElement {
         .child(
             text(labels.join(" / "))
                 .flex_1()
-                .text_size(px(11.2))
+                .text_size(px(12.5))
+                .line_height(px(18.0))
                 .text_color(widgets::foreground())
                 .truncate(),
         )
@@ -312,7 +318,7 @@ mod tests {
         assert!(texts.contains("cx m"), "标签 = cx + 已按的序列: {texts}");
         assert!(texts.contains("全选 / Select all"), "{texts}");
         assert!(texts.contains("加粗"), "{texts}");
-        assert!(texts.contains("›"), "前缀组带 ›: {texts}");
+        // 前缀组现在用 SVG 箭头图标，不再是字符。
         assert!(texts.contains("·"), "没有 next 的显示 ·: {texts}");
         assert!(!texts.contains("等待按键…"), "{texts}");
 

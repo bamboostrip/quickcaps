@@ -6,6 +6,7 @@
 //! 「返回偏好设置」= 显示偏好设置窗口 + 藏起本窗口（旧版 `winAction('preferences', 'show')` 然后 `winAction(VIEW, 'hide')`）。
 use nsh_core::prelude::*;
 
+use crate::widgets;
 use crate::windows::preferences::{
     apps as tab,
     l10n,
@@ -34,28 +35,32 @@ pub fn content() -> AnyElement {
     scroll()
         .flex_1()
         .h_full()
-        .px(px(21.0))
-        .py(px(21.0))
+        .bg(move || nsh_base::theme().background)
+        .text_color(widgets::foreground())
+        .px(px(28.0))
+        .py(px(24.0))
         .child(
             view()
                 .flex_col()
                 .w_full()
+                .max_w(px(820.0))
+                .self_center()
+                .gap(px(14.0))
                 .child(back_button())
                 .child(tab::tab()),
         )
         .into_element()
 }
 
-/// 「← 返回偏好设置」（旧版 `.button.is-small` 带 mdi 左箭头图标，`.field` 下边距 .2rem）。
+/// 「返回偏好设置」：左箭头图标 + 文案。
 fn back_button() -> AnyElement {
-    let label = l10n::tr("返回偏好设置");
     view()
         .flex_row()
         .items_center()
-        .mb(px(2.8))
-        .child(settings::button(
-            move || format!("← {}", label()),
+        .child(settings::button_icon(
+            l10n::tr("返回偏好设置"),
             ButtonKind::Light,
+            widgets::ICON_CHEVRON_LEFT,
             back,
         ))
         .into_element()
@@ -104,13 +109,13 @@ mod tests {
         let mut config = nsh_engine::EngineConfig::new(nsh_platform_windows::Root::of::<InjectedAppsWindow>());
         config.viewport = size(px(860.0), px(660.0));
         let mut app = nsh_testing::Headless::start(config).expect("headless 启动");
-        app.wait_for("← 返回偏好设置").expect("返回按钮");
+        app.wait_for("返回偏好设置").expect("返回按钮");
         let texts = app.screen().texts().join(" | ");
         for expected in ["应用规则", "写进 keymap.jsonc：层用 ", "新增规则", "作用对象", "还没有规则"] {
             assert!(texts.contains(expected), "缺 {expected:?}: {texts}");
         }
         // 按返回：headless 下窗口打不开（只记日志），但不能 panic；本窗口没开过，hide 什么都不做
-        app.press("← 返回偏好设置").expect("按返回");
+        app.press("返回偏好设置").expect("按返回");
         assert!(super::super::open_names().is_empty());
     }
 }

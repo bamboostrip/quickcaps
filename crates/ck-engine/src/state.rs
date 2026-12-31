@@ -63,6 +63,9 @@ pub struct HookState {
     pub last_tap: Option<(u16, u64)>,
     /// which-key 是否正在显示
     pub which_key: bool,
+    /// 本次按住别名修饰键期间，速查表是否由「按住」类绑定打开（而不是轻按/直接动作）。
+    /// 只有这种打开方式才在松开别名键时自动收起；直接 `show_cheat_sheet` 保持打开。
+    pub cheat_sheet_hold: bool,
     /// 已被我们吞掉 key-down 的物理键 → 按下时刻。
     /// key-up 必须与 key-down 对称处理，否则会留下“卡住的键”（系统里一直按住）。
     pub swallowed: HashMap<u16, u64>,
@@ -724,6 +727,25 @@ impl Ctx {
         }
         self.ensure_ui_with(window);
         self.emit(routes::EVT_SHOW_WINDOW, json!({ "window": window }));
+    }
+
+    /// 快捷面板的「显示/收起」：与 [`Self::show_window`] 不同，动作字符串是 `toggle`，
+    /// 由界面按「可见且前台 → 隐藏，可见不在前台 → 置前，未显示 → 显示」解析；
+    /// 四个面板在界面侧互斥，打开一个会收起其它三个。
+    pub fn toggle_window(&self, window: &str) {
+        // 界面进程还没起来：走显式 show（启动窗口由 CK_WINDOW 指定），不依赖 toggle 事件及时送达。
+        if !self.ui_running() {
+            self.show_window(window);
+            return;
+        }
+        if window == "clipboard" {
+            // 剪贴板每次尝试打开都重置返回目标，不沿用上一次未消费的旧目标。
+            self.remember_clipboard_return_window();
+        }
+        self.emit(
+            routes::EVT_WINDOW_ACTION,
+            json!({ "window": window, "action": "toggle" }),
+        );
     }
 
     /// 界面进程是否还活着。顺手把已经退出的子进程句柄清掉，

@@ -20,10 +20,10 @@ quickcaps/
 │  └─ ck-ui/                  # 界面 → 产出 QuickCapsUI.exe（NSH 纯 Rust：无 WebView2、无 QuickJS）
 │      src/ipc.rs             #   WebSocket 客户端（tokio 线程）+ 界面进程请求流水
 │      src/windows/           #   12 个窗口一个模块一个 + preferences/（设置 / 键位 / 方案 / 高级 / 应用规则 / 关于）
-│      theme.json             #   设计 token（shadcn cssVars，浅 / 深两套，取自旧版配色）
+│      theme.json             #   设计 token（shadcn cssVars，浅 / 深两套，macOS 风格配色）
 │      nsh.json               #   NSH 应用清单（id / 图标 / 主题 / 根组件 / 窗口能力）
 │      res/                   #   版本信息 + 应用清单（build.rs 用 rc.exe 嵌进 exe）
-│      assets/fonts/          #   内嵌字体：quickcaps-funkey（正文）、Source Code Pro（等宽）
+│      assets/fonts/          #   内嵌备用字体：quickcaps-funkey、Source Code Pro（正文 / 等宽已改用系统字体）
 └─ tools/                     # makeicons.js 生成图标（零依赖 PNG/ICO 编码）；win32-dib.ps1 剪贴板 DIB 转换
 ```
 
@@ -168,22 +168,26 @@ cargo run -p ck-ui              # 界面（引擎已在跑的前提下；会自�
 界面用 **NSH（Native Shell）** 以纯 Rust 写成：没有 HTML / CSS / JS，也没有 WebView2。12 个窗口都是 NSH 组件
 （`crates/ck-ui/src/windows/`），由引擎经 WebSocket 事件（`/qxf/window/action`、`/qxf/locale`…）开 / 关 / 显隐。
 
-- **设计 token**：`crates/ck-ui/theme.json`（shadcn `cssVars` 格式），浅 / 深两套颜色取自旧版 web 界面的配色：
+- **设计 token**：`crates/ck-ui/theme.json`（shadcn `cssVars` 格式），浅 / 深两套采用接近 macOS / motty 的清爽配色：
 
   ```
-  theme   primary #0e72b4 · success #16833c · warning #947600 · danger #db002c · radius 6px
-          font-sans "capslox, Segoe UI, Microsoft YaHei UI, sans-serif" · font-mono "Source Code Pro, Cascadia Mono, Consolas, …"
-  light   background #ffffff · foreground #303030 · border #efefef · text-mute #707070 · code-background #f5f5f5
-  dark    background #111111 · foreground #e8e8e8 · border #424242 · text-mute #949494 · code-background #343434
+  theme   primary #007aff（深色 #0a84ff）· radius 10px
+          font-sans "Segoe UI, Microsoft YaHei UI, sans-serif" · font-mono "Cascadia Mono, Consolas, Microsoft YaHei UI, monospace"
+  light   background #f5f5f7 · card #ffffff · foreground #1d1d1f · border #e5e5ea · sidebar #ececef · text-mute #86868b
+  dark    background #1c1c1e · card #2c2c2e · foreground #f5f5f7 · border #3a3a3c · sidebar #161618 · text-mute #8e8e93
   ```
 
+  视觉语言：浅灰窗口底 + 白色圆角卡片（14px、细边框与轻阴影），控件圆角 8px；侧栏带图标与选中胶囊，
+  开关为绿色胶囊，分段选择器为灰底白块；图标统一用内联 SVG（`currentColor` 跟随文字色），不再是字体字符。
   运行时切换外观走 NSH 的 appearance API（`set_color_scheme`）：偏好设置里的「主题」选浅色 / 深色 / 跟随系统，
-  `AdaptiveColor` 与标题栏一起重绘。
+  `AdaptiveColor` 与标题栏一起重绘；界面启动时由根组件读取保存的主题并应用，不依赖偏好设置窗口是否打开。
 - **窗口种类**（NSH `WindowKind`）：HUD / Toast / which-key 是透明、不进任务栏、不可激活、鼠标穿透的 `Overlay`；
-  速查表 / 剪贴板历史 / 键盘图是显示时不激活的 `Panel`；命令面板是无边框 `Popup`（Escape 关，失焦不关）；
+  速查表 / 剪贴板历史 / 键盘图是 `Panel`（显示后聚焦，搜索框可直接输入，Escape 收起）；速查表 / 剪贴板历史 / 键盘图 / 编辑键位 / 关于都去掉了系统标题栏
+  （透明无边框窗口，只保留卡片内层标题与关闭按钮，拖标题栏可移动）；命令面板是无边框 `Popup`（Escape 关，失焦不关，窗口透明圆角裁剪）；
   关于是 `Dialog`；偏好设置 / 编辑键位 / 应用规则 / IPC 调试是 `Normal`。
-- **字体**：旧版的两款字体编译进 exe，启动时注册给 NSH（`register_font`）：正文 `quickcaps-funkey`（字体内部族名
-  `capslox`，只有拉丁 / 数字，中文等字形由字体栈里的 Segoe UI / Microsoft YaHei UI 补），等宽 Source Code Pro（可变字体）。
+- **字体**：正文改用系统 UI 字体 `Segoe UI`（中文由 `Microsoft YaHei UI` 补缺），等宽用 `Cascadia Mono`；
+  旧版的两款内嵌字体（`quickcaps-funkey`、Source Code Pro）仍编译并注册在 exe 里作为备用。所有固定高度的控件
+  都显式 `flex_row` + `items_center`，文字带显式行高，避免 NSH 默认纵向布局下的贴顶问题。
 - 开发者笔记（NSH 0.12 的 API、踩过的坑、运行时验证过的结论）见 [docs/NSH_API_NOTES.md](docs/NSH_API_NOTES.md)。
 
 窗口清单（√ = 已迁移到 NSH）：

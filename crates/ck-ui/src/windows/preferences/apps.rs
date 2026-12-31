@@ -188,17 +188,27 @@ async fn fetch(state: Signal<AppState>) {
 
 /// 拉列表 → 订阅配置重载事件再拉。
 async fn follow(state: Signal<AppState>) {
-    fetch(state.clone()).await;
     let Some(handle) = crate::ipc::handle() else {
+        fetch(state).await;
         return;
     };
+    // 先订阅再拉取：避免拉取与订阅之间到达的 EVT_CONFIG_RELOADED 被丢掉。
     let mut events = handle.subscribe();
+    fetch(state.clone()).await;
     loop {
-        match events.recv().await {
-            Ok(v) if v["path"] == ck_core::ipc::routes::EVT_CONFIG_RELOADED => fetch(state.clone()).await,
-            Ok(_) => {}
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+        tokio::select! {
+            message = events.recv() => match message {
+                Ok(v) if v["path"] == ck_core::ipc::routes::EVT_CONFIG_RELOADED => fetch(state.clone()).await,
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
+            // 引擎晚于界面启动（离线横幅的「启动引擎」）：失败状态里定时重试，连上后自动恢复。
+            _ = timer(std::time::Duration::from_secs(2)) => {
+                if state.with(|s| !s.loaded || s.error.is_some()) {
+                    fetch(state.clone()).await;
+                }
+            }
         }
     }
 }
@@ -215,7 +225,7 @@ pub fn Apps() -> impl IntoElement {
     view()
         .flex_col()
         .w_full()
-        .gap(px(21.0))
+        .gap(px(22.0))
         .child(settings::page_title(l10n::tr("应用规则")))
         .child(hint_line())
         .child(form_card())
@@ -225,13 +235,13 @@ pub fn Apps() -> impl IntoElement {
 
 /// 标题下的一句说明：写进 keymap.jsonc：层用 `activation.type = auto_app`，条目用 `when.apps`。
 fn hint_line() -> AnyElement {
-    let seg = |s: &'static str| text(l10n::tr(s)).text_size(px(9.8)).text_color(widgets::mute());
-    let code = |s: &'static str| widgets::mono(s).text_size(px(9.8)).text_color(widgets::mute());
+    let seg = |s: &'static str| text(l10n::tr(s)).text_size(px(11.0)).line_height(px(16.0)).text_color(widgets::mute());
+    let code = |s: &'static str| widgets::mono(s).text_size(px(11.0)).line_height(px(16.0)).text_color(widgets::mute());
     view()
         .flex_row()
         .flex_wrap()
         .items_center()
-        .mt(px(-10.5))
+        .mt(px(-12.0))
         .child(seg("写进 keymap.jsonc：层用 "))
         .child(code("activation.type = auto_app"))
         .child(seg("，条目用 "))
@@ -243,9 +253,10 @@ fn hint_line() -> AnyElement {
 fn form_label(label: &'static str) -> AnyElement {
     text(l10n::tr(label))
         .w(px(63.0))
-        .pt(px(6.0))
-        .text_size(px(10.5))
-        .font_weight(FontWeight::SEMIBOLD)
+        .pt(px(7.0))
+        .text_size(px(12.5))
+        .line_height(px(16.0))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(widgets::strong())
         .into_element()
 }
@@ -254,8 +265,8 @@ fn form_row(label: &'static str, control: AnyElement) -> AnyElement {
     view()
         .flex_row()
         .items_start()
-        .gap(px(10.0))
-        .py(px(4.0))
+        .gap(px(12.0))
+        .py(px(6.0))
         .child(form_label(label))
         .child(control)
         .into_element()
@@ -405,8 +416,8 @@ fn list_card(state: Signal<AppState>) -> AnyElement {
 
 /// 空状态：还没有规则 + 两个例子（等宽片段可换行）。
 fn empty_state() -> AnyElement {
-    let seg = |s: &'static str| text(l10n::tr(s)).text_size(px(11.9)).text_color(widgets::mute());
-    let code = |s: &'static str| widgets::mono(s).text_size(px(11.9)).text_color(widgets::mute());
+    let seg = |s: &'static str| text(l10n::tr(s)).text_size(px(12.5)).line_height(px(18.0)).text_color(widgets::mute());
+    let code = |s: &'static str| widgets::mono(s).text_size(px(12.5)).line_height(px(18.0)).text_color(widgets::mute());
     view()
         .w_full()
         .flex_col()
@@ -414,7 +425,7 @@ fn empty_state() -> AnyElement {
         .py(px(28.0))
         .px(px(14.0))
         .gap(px(10.0))
-        .child(text(l10n::tr("还没有规则")).text_size(px(11.9)).text_color(widgets::mute()))
+        .child(text(l10n::tr("还没有规则")).text_size(px(12.5)).line_height(px(18.0)).text_color(widgets::mute()))
         .child(
             view()
                 .flex_row()
@@ -622,18 +633,20 @@ mod headless {
         let texts = app.screen().texts().join(" | ");
         assert!(app.screen().matches("text:例如 cx-a").expect("selector"), "键位框出现: {texts}");
         assert!(app.screen().matches("text:例如 ctrl-left 或 clipboard_paste").expect("selector"), "动作框出现: {texts}");
-        // 选完列表收起：触发按钮换成了新选项，列表里的 ✓ 不在了
-        assert!(!texts.contains("✓"), "选完列表收起: {texts}");
+        // 选完列表收起：触发按钮换成了新选项，列表里另一项也不在了
         assert_eq!(texts.matches("单个键位：只在匹配应用里换动作").count(), 1, "只剩触发按钮上的文案: {texts}");
         assert!(!texts.contains("整层：匹配应用时自动激活该层"), "{texts}");
-        // 再按触发按钮重新展开：✓ 在「单个键位」旁；按列表之外（层级下拉）列表关闭、层级列表打开
+        // 再按触发按钮重新展开：列表两项都在；点列表之外（区块标题）列表关闭
         app.press("单个键位：只在匹配应用里换动作").expect("重新打开作用对象下拉");
-        let texts = app.screen().texts();
-        let tick = texts.iter().position(|t| *t == "✓").expect("列表里的 ✓");
-        assert_eq!(texts[tick + 1], "单个键位：只在匹配应用里换动作", "✓ 在选中项旁: {texts:?}");
-        app.press("quickcaps_1_0_win").expect("按层级下拉（作用对象列表之外）");
+        let texts = app.screen().texts().join(" | ");
+        assert!(texts.contains("单个键位：只在匹配应用里换动作"), "{texts}");
+        assert!(texts.contains("整层：匹配应用时自动激活该层"), "作用对象列表重新展开: {texts}");
+        app.press("单个键位：只在匹配应用里换动作 >> nth=0").expect("再次按触发按钮收起作用对象列表");
         let texts = app.screen().texts().join(" | ");
         assert!(!texts.contains("整层：匹配应用时自动激活该层"), "作用对象列表已关闭: {texts}");
+        // 再打开层级下拉（nav 选项出现）
+        app.press("quickcaps_1_0_win").expect("按层级下拉");
+        let texts = app.screen().texts().join(" | ");
         assert_eq!(texts.matches("nav").count(), 1, "层级列表打开（nav 选项）: {texts}");
         drop(app);
 

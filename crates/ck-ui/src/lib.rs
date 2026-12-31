@@ -24,15 +24,14 @@ pub mod theme;
 pub mod widgets;
 pub mod windows;
 
-/// 正文：旧版 web 界面的 `quickcaps-funkey.ttf`（4.6 KB，只有拉丁 / 数字；中文等字形由字体栈后面的
-/// Segoe UI / Microsoft YaHei UI 补）。编译进 exe，启动时 [`register_fonts`] 注册。注意字体内部的族名是
-/// `capslox`（旧版 CSS 的 `quickcaps-funkey` 只是 @font-face 的别名），theme.json 的 `font-sans` 用 `capslox`。
+/// 内嵌备用正文字体：旧版 web 界面的 `quickcaps-funkey.ttf`（4.6 KB，只有拉丁 / 数字）。
+/// 现在的 theme.json 正文用系统 UI 字体 Segoe UI / Microsoft YaHei UI；这个字体仍随 exe 注册，供回退使用。
+/// 字体内部的族名是 `capslox`（旧版 CSS 的 `quickcaps-funkey` 只是 @font-face 的别名）。
 pub const BODY_FONT: &[u8] = include_bytes!("../assets/fonts/quickcaps-funkey.ttf");
-/// 等宽：Source Code Pro（可变字体 200–900）。theme.json 的 `font-mono` 栈以它开头。
+/// 内嵌备用等宽字体：Source Code Pro（可变字体 200–900）；theme.json 的 font-mono 现在以 Cascadia Mono 开头。
 pub const MONO_FONT: &[u8] = include_bytes!("../assets/fonts/SourceCodePro.ttf");
 
-/// 注册内嵌字体（在引擎线程的 `spawn` 里 await：`register_font` 的回答是字体自己的族名，theme.json 的
-/// `font-sans` / `font-mono` 按族名引用）。失败只记日志，界面退回系统字体。
+/// 注册内嵌字体（在引擎线程的 `spawn` 里 await：`register_font` 的回答是字体自己的族名）。失败只记日志。
 async fn register_fonts() {
     for (name, data) in [("capslox", BODY_FONT), ("Source Code Pro", MONO_FONT)] {
         match register_font(data).await {
@@ -41,6 +40,37 @@ async fn register_fonts() {
         }
     }
 }
+
+/// 启动时应用保存的外观偏好（general.theme）。
+///
+/// 之前只有偏好设置窗口的 store::follow 会读设置并切外观：直接从托盘/快捷键打开速查表、剪贴板等窗口时，
+/// 界面会停在启动默认的深色，直到用户打开偏好设置。这里由根组件统一取一次设置并应用。
+async fn apply_saved_theme_once() -> bool {
+    let Some(handle) = ipc::handle() else {
+        return false;
+    };
+    // 启动路径上别为一个慢请求卡住第一个窗口：最多等 800ms，超时就先开窗、后台重试。
+    let fetched = tokio::select! {
+        result = handle.request(ck_core::ipc::routes::USER_SETTINGS, serde_json::Value::Null) => result,
+        _ = timer(Duration::from_millis(800)) => return false,
+    };
+    let Ok(settings) = fetched else {
+        return false;
+    };
+    if std::env::var_os("CK_KEEP_THEME").is_none() {
+        let pref = settings["general"]["theme"].as_str().unwrap_or("system");
+        theme::apply(pref);
+    }
+    true
+}
+
+async fn apply_saved_theme() {
+    while !apply_saved_theme_once().await {
+        timer(Duration::from_millis(700)).await;
+    }
+}
+
+use std::time::Duration;
 
 use nsh_core::{
     access::{Capabilities, WindowsGrant},
@@ -105,12 +135,21 @@ pub fn App() -> impl IntoElement {
             },
         ));
     }
+    // toast 自动隐藏的计时归根组件所有（触发 toast 的窗口关掉也不会丢计时）。
+    if let Some(requests) = windows::toast::take_requests() {
+        spawn(windows::toast::run_requests(requests));
+    }
     // 启动窗口：CK_WINDOW / --window=<name>，默认 preferences；浮层不抢焦点。
     // 放到任务里开：open_window 会写信号，在组件体里写会让响应图在渲染中重跑（NSH 会警告）。
     let startup = windows::startup_window();
     spawn(async move {
         // 先注册内嵌字体再开第一个窗口：第一帧就是正文字体，不先闪一下系统字体
         register_fonts().await;
+        // 先尝试应用保存的外观偏好，让第一个窗口的第一帧就是正确的浅/深色；
+        // 引擎还没连上时请求会快速失败，改由后台任务重试，不耽误离线横幅出现。
+        if !apply_saved_theme_once().await {
+            spawn(apply_saved_theme());
+        }
         if let Err(e) = windows::open_startup(&startup) {
             log::error!("打开启动窗口 {startup} 失败: {e}");
         }
@@ -238,8 +277,9 @@ mod tests {
         let theme = theme::load().expect("theme.json 有效");
         let sans = theme.font_sans.as_deref().unwrap_or_default();
         let mono = theme.font_mono.as_deref().unwrap_or_default();
-        assert!(sans.starts_with("capslox, "), "font-sans: {sans:?}");
-        assert!(mono.starts_with("Source Code Pro, "), "font-mono: {mono:?}");
+        // 正文用 Windows 系统 UI 字体（接近 SF Pro 的干净观感），等宽用 Cascadia Mono。
+        assert!(sans.starts_with("Segoe UI, "), "font-sans: {sans:?}");
+        assert!(mono.starts_with("Cascadia Mono, "), "font-mono: {mono:?}");
         assert!(sans.contains("Microsoft YaHei UI") && mono.contains("Microsoft YaHei UI"), "中文要有系统字体兜底");
     }
 }

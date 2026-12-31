@@ -794,9 +794,14 @@ fn dispatch_request(ctx: &Arc<Ctx>, req: QxRequest) -> QxResponse {
             ctx.window_action(w, "close");
             QxResponse::ok(id, json!({ "ok": true }))
         }
-        routes::WINDOW_ACTIVATE | routes::WINDOW_TOGGLE => {
+        routes::WINDOW_ACTIVATE => {
             let w = data.get("window").and_then(|v| v.as_str()).unwrap_or("preferences");
             ctx.show_window(w);
+            QxResponse::ok(id, json!({ "ok": true }))
+        }
+        routes::WINDOW_TOGGLE => {
+            let w = data.get("window").and_then(|v| v.as_str()).unwrap_or("preferences");
+            ctx.toggle_window(w);
             QxResponse::ok(id, json!({ "ok": true }))
         }
         routes::WINDOW_MINIMIZE => {

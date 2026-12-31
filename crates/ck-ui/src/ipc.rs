@@ -445,11 +445,12 @@ async fn connect_loop(
     loop {
         let (port, token) = endpoint();
         if port == 0 {
-            // 旧版行为：没端口就每 3 秒提示一次「请从托盘启动」
-            let _ = handle.events.send(json!({
-                "path": ck_core::ipc::routes::EVT_TOAST,
-                "data": { "message": tr("未拿到引擎端口，请从托盘启动") },
-            }));
+            // 旧版行为：没端口就每 3 秒提示一次「请从托盘启动」。
+            // 注意要走 engine_events（根组件把它变成 toast 窗口），只塞进广播是没人处理的。
+            let _ = handle.engine_events.send(EngineEvent::Toast {
+                message: tr("未拿到引擎端口，请从托盘启动"),
+                duration: None,
+            });
             tokio::time::sleep(NO_PORT_DELAY).await;
             continue;
         }
@@ -617,13 +618,14 @@ mod tests {
         }
         let log = request_log();
         assert_eq!(log.len(), REQUEST_LOG_MAX, "超出的丢最旧");
-        let mine = mine(&log);
-        assert!(mine.len() >= REQUEST_LOG_MAX - 1, "自己记的都在: {}", mine.len());
+        let ours = mine(&log);
+        assert!(ours.len() >= REQUEST_LOG_MAX - 1, "自己记的都在: {}", ours.len());
         // 并行的那条流水可能挤掉自己一条：首 id 只能是 5 或 6
-        assert!((5..=6).contains(&mine.first().map(|e| e.id).unwrap_or(0)), "最旧的几条被挤出: {:?}", mine.first().map(|e| e.id));
-        assert_eq!(mine.last().map(|e| e.id), Some(REQUEST_LOG_MAX as u64 + 4));
+        assert!((5..=6).contains(&ours.first().map(|e| e.id).unwrap_or(0)), "最旧的几条被挤出: {:?}", ours.first().map(|e| e.id));
+        assert_eq!(ours.last().map(|e| e.id), Some(REQUEST_LOG_MAX as u64 + 4));
         assert!(rx.has_changed().unwrap(), "订阅者收到通知");
         clear_request_log();
-        assert!(request_log().is_empty());
+        // 别的测试可能同时在并行记录请求，只看本测试自己的路径。
+        assert!(mine(&request_log()).is_empty());
     }
 }

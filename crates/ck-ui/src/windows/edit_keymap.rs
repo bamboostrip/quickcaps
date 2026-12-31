@@ -150,11 +150,13 @@ pub async fn fetch_layers(state: Signal<EkState>) {
 
 /// 跟进引擎：拉一次层 → 订阅事件（录制中吃实时键名；配置重载重拉层）。
 async fn follow(state: Signal<EkState>) {
-    fetch_layers(state.clone()).await;
     let Some(handle) = ipc::handle() else {
+        fetch_layers(state).await;
         return;
     };
+    // 先订阅再拉取，避免拉取与订阅之间到达的 recording / 重载事件被丢掉。
     let mut events = handle.subscribe();
+    fetch_layers(state.clone()).await;
     loop {
         match events.recv().await {
             Ok(v) if v["path"] == ck_core::ipc::routes::EVT_RECORDING => {
@@ -183,7 +185,7 @@ pub fn start(state: Signal<EkState>) {
         if let Err(e) = handle.request(ck_core::ipc::routes::HOTKEY_RECORDING_START, Value::Null).await {
             log::warn!("开始录制失败: {e}");
             set_recording(state.clone(), false);
-            settings::toast(&e);
+            settings::toast_raw(&e);
         }
     });
 }
@@ -199,7 +201,7 @@ pub fn stop(state: Signal<EkState>) {
             Ok(reply) => state.update(|s| s.keys = stop_keys(&reply, &s.keys)),
             Err(e) => {
                 log::warn!("停止录制失败: {e}");
-                settings::toast(&e);
+                settings::toast_raw(&e);
             }
         }
     });
@@ -226,7 +228,7 @@ pub fn write(state: Signal<EkState>) {
             .request(ck_core::ipc::routes::CONFIG_APPEND_ITEM, append_payload(&layer, &keys, &action))
             .await
         {
-            Ok(_) => settings::toast(&l10n::tr_format("已写入 {}: {} → {}", &[&layer, &keys, &action])),
+            Ok(_) => settings::toast_raw(&l10n::tr_format("已写入 {}: {} → {}", &[&layer, &keys, &action])),
             Err(e) => settings::alert_raw(l10n::tr_format("写入失败: {}", &[&e])).await,
         }
     });
@@ -266,12 +268,13 @@ fn field(label: &'static str, control: impl IntoElement) -> AnyElement {
     view()
         .flex_row()
         .items_center()
-        .gap(px(11.2))
-        .py(px(4.9))
+        .gap(px(12.0))
+        .py(px(6.0))
         .child(
             text(l10n::tr(label))
                 .w(px(84.0))
                 .text_size(px(SMALL))
+                .line_height(px(16.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(widgets::strong()),
         )
@@ -296,26 +299,28 @@ fn record_box(state: Signal<EkState>) -> AnyElement {
         .child(
             view()
                 .w_full()
-                .items_center()
-                .rounded(px(4.0))
+                .items_start()
+                .rounded(px(10.0))
                 .border_1()
-                .border_color(widgets::border())
-                .py(px(10.5))
-                .px(px(12.6))
-                .mt(px(7.0))
-                .mb(px(7.0))
-                .bg(move || if rec() { theme().primary.opacity(0.16) } else { theme().card })
+                .border_color(move || if rec() { theme().primary.opacity(0.4) } else { widgets::border()() })
+                .py(px(12.0))
+                .px(px(14.0))
+                .mt(px(8.0))
+                .mb(px(8.0))
+                .bg(move || if rec() { theme().primary.opacity(0.08) } else { widgets::field_bg()() })
                 .flex_col()
                 .child(
                     text(l10n::tr("点击开始录制"))
-                        .text_size(px(12.0))
-                        .text_color(move || if rec() { widgets::fixed(0x9bbcff) } else { theme().foreground }),
+                        .text_size(px(12.5))
+                        .line_height(px(18.0))
+                        .text_color(move || if rec() { theme().primary } else { widgets::secondary()() }),
                 )
                 .child(
                     widgets::mono(move || keys())
-                        .text_size(px(15.4))
-                        .mt(px(4.2))
-                        .text_color(move || if rec() { widgets::fixed(0x9bbcff) } else { theme().foreground })
+                        .text_size(px(16.0))
+                        .line_height(px(22.0))
+                        .mt(px(5.0))
+                        .text_color(move || if rec() { theme().primary } else { theme().foreground })
                         .number_of_lines(3),
                 ),
         )
@@ -476,7 +481,7 @@ mod tests {
         app.wait_for("1. 录制按键").expect("卡 ①");
         let texts = app.screen().texts().join(" | ");
         for expected in [
-            "编辑键位", "×", "点击开始录制", "cx-shift-f1", "开始录制", "停止", "2. 写入层", "目标层", "nav", "动作",
+            "编辑键位", "点击开始录制", "cx-shift-f1", "开始录制", "停止", "2. 写入层", "目标层", "nav", "动作",
             "复制到槽位", "或键序列", "写入 keymap.jsonc",
         ] {
             assert!(texts.contains(expected), "缺 {expected:?}: {texts}");

@@ -1,10 +1,11 @@
-//! 主题：`CK_THEME` 环境变量（`light` / 其他一律 `dark`，默认 `dark`）决定 NSH 的 Appearance；
+//! 主题：启动时先按 `CK_THEME` 环境变量（`light` / 其他一律 `dark`，默认 `dark`）决定 NSH 的 Appearance；
 //! 设计 token 来自 theme.json（README §5 的深色 / 浅色两套），启动时整份交给 `Root::tokens`。
 //!
-//! 注意 NSH 的 AdaptiveColor 自带 light / dark 两个值，系统切外观时会原生跟随；
-//! 而 QuickCaps 的主题由引擎的 `CK_THEME` 决定，所以启动时用固定 Appearance 把它钉死。
-//! 偏好设置里的「主题」（system / light / dark）在运行时经 [`apply`] 切换：`set_color_scheme`
-//! 改的就是这份 Appearance，主题色、`dark()` 与系统标题栏都原地跟随（见 docs/NSH_API_NOTES.md §15）。
+//! 注意 NSH 的 AdaptiveColor 自带 light / dark 两个值，系统切外观时会原生跟随。引擎拉起界面时会传
+//! 解析后的 `CK_THEME`；界面自己启动时，根组件在打开第一个窗口前读一次 `general.theme` 并应用
+//! （`system` / `light` / `dark`），所以从托盘直接打开速查表等窗口也会是正确的外观。
+//! 偏好设置里的「主题」在运行时经 [`apply`] 切换：`set_color_scheme` 改的就是这份 Appearance，
+//! 主题色、`dark()` 与系统标题栏都原地跟随（见 docs/NSH_API_NOTES.md §15）。
 use nsh_core::platform::Appearance;
 use nsh_core::prelude::set_color_scheme;
 
@@ -68,13 +69,16 @@ mod tests {
     #[test]
     fn theme_json_parses_and_carries_quick_caps_tokens() {
         let theme = load().expect("theme.json 有效");
-        // 主色深浅色一致
-        assert_eq!(theme.primary.light.to_hex(), "#0E72B4");
-        assert_eq!(theme.primary.dark.to_hex(), "#0E72B4");
-        // 背景深色 #111、浅色 #fff
-        assert_eq!(theme.background.dark.to_hex(), "#111111");
-        assert_eq!(theme.background.light.to_hex(), "#FFFFFF");
-        // 自定义 token 也能按名字取到
+        // Apple 风格主色：浅色 #007AFF、深色 #0A84FF
+        assert_eq!(theme.primary.light.to_hex(), "#007AFF");
+        assert_eq!(theme.primary.dark.to_hex(), "#0A84FF");
+        // 窗口底色：深色 #1C1C1E、浅色 #F5F5F7
+        assert_eq!(theme.background.dark.to_hex(), "#1C1C1E");
+        assert_eq!(theme.background.light.to_hex(), "#F5F5F7");
+        // 卡片、侧栏、分段控件等自定义 token 也能按名字取到
+        for name in ["card", "sidebar", "sidebar-active", "segment", "segment-selected", "field", "switch-off", "switch-knob", "border-light", "text-strong"] {
+            assert!(theme.color(name).is_some(), "{name}");
+        }
         assert!(theme.color("success").is_some(), "success");
         assert!(theme.color("text-mute").is_some(), "text-mute");
     }

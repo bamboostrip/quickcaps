@@ -361,12 +361,17 @@ fn editor_card(state: Signal<PrefsState>, draft: Draft, dirty: impl Fn() -> bool
     let save = {
         move || {
             let raw = draft.text_untracked();
+            let saved = raw.clone();
             spawn(async move {
                 let Some(handle) = request_or_alert(crate::ipc::handle()) else { return };
                 match handle.request(ck_core::ipc::routes::CONFIG_SAVE, json!({ "raw": raw })).await {
                     Ok(reply) => {
                         let outcome = save_outcome(&reply);
-                        reload_and_resync(state, draft).await;
+                        // 只重拉状态，不无条件覆盖草稿：保存请求在途时用户又敲的内容不能被丢掉。
+                        let _ = store::load_all(state.clone()).await;
+                        if draft.text_untracked() == saved {
+                            draft.resync();
+                        }
                         match outcome {
                             SaveOutcome::Reloaded => settings::toast("键位已保存并热重载"),
                             SaveOutcome::ReloadFailed(detail) => {
@@ -476,7 +481,7 @@ fn editor_card(state: Signal<PrefsState>, draft: Draft, dirty: impl Fn() -> bool
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap(px(7.0))
+        .gap(px(8.0))
         .child(settings::button(l10n::tr("保存并生效"), ButtonKind::Primary, save))
         .child(settings::button(l10n::tr("重新读取"), ButtonKind::Light, reload))
         .child(settings::button(l10n::tr("恢复默认方案"), ButtonKind::Light, reset))
@@ -486,20 +491,26 @@ fn editor_card(state: Signal<PrefsState>, draft: Draft, dirty: impl Fn() -> bool
         .child(when(dirty, || settings::tag(l10n::tr("未保存"), TagKind::Light)))
         .into_element();
     let file_tag = view()
-        .h(px(18.0))
+        .h(px(22.0))
+        .flex_row()
         .items_center()
-        .px(px(6.0))
-        .rounded(px(4.0))
-        .bg(move || theme().foreground.opacity(0.85))
-        .text_color(move || theme().background)
-        .child(widgets::mono("keymap.jsonc").text_size(px(9.5)))
+        .justify_center()
+        .px(px(8.0))
+        .rounded(px(6.0))
+        .bg(move || theme().muted)
+        .child(
+            widgets::mono("keymap.jsonc")
+                .text_size(px(11.0))
+                .line_height(px(14.0))
+                .text_color(widgets::secondary()),
+        )
         .into_element();
     let head = view()
         .w_full()
         .flex_row()
         .items_center()
-        .gap(px(7.0))
-        .pb(px(5.6))
+        .gap(px(8.0))
+        .pb(px(8.0))
         .child(file_tag)
         .child(view().flex_1())
         .child(widgets::mono(config_path).text_size(px(10.5)).text_color(widgets::mute()).truncate())
@@ -509,12 +520,17 @@ fn editor_card(state: Signal<PrefsState>, draft: Draft, dirty: impl Fn() -> bool
     let hint_banner = when(move || draft.hint(), move || {
         view()
             .w_full()
-            .rounded(px(4.0))
-            .bg(move || theme().primary.opacity(0.12))
-            .px(px(12.0))
-            .py(px(8.0))
-            .mt(px(8.4))
-            .child(text(l10n::tr("引擎重新加载了配置；编辑框里有未保存的修改，已为你保留。")).text_size(px(11.0)).line_height(px(15.0)).text_color(widgets::foreground()))
+            .rounded(px(10.0))
+            .bg(move || theme().primary.opacity(0.10))
+            .px(px(14.0))
+            .py(px(10.0))
+            .mt(px(10.0))
+            .child(
+                text(l10n::tr("引擎重新加载了配置；编辑框里有未保存的修改，已为你保留。"))
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(widgets::foreground()),
+            )
             .into_element()
     });
     let error_list = {
@@ -538,8 +554,6 @@ fn editor_card(state: Signal<PrefsState>, draft: Draft, dirty: impl Fn() -> bool
         .child(actions)
         .child(
             settings::box_card()
-                .px(px(10.5))
-                .py(px(10.5))
                 .child(head)
                 .child(editor)
                 .child(hint_banner)
@@ -555,16 +569,21 @@ fn layers_card(state: Signal<PrefsState>) -> AnyElement {
         let state = state.clone();
         move || state.with(|s| enabled_layers(&s.config).into_iter().map(|l| l.name).collect::<Vec<_>>())
     };
-    let selected = move || layer_sel().with(|s| s.0);
+    let selected = {
+        let state = state.clone();
+        move || {
+            // 层列表变短时和下面的表格用同一套夹取，避免两个按钮都高亮或都不高亮。
+            let count = state.with(|s| enabled_layers(&s.config).len());
+            clamp_layer(layer_sel().with(|s| s.0), count)
+        }
+    };
     let pick = move |index: usize| layer_sel().set(LayerSel(index));
     let header = view()
         .w_full()
         .flex_row()
         .items_center()
-        .justify_between()
+        .justify_end()
         .gap(px(10.0))
-        .pb(px(8.4))
-        .child(settings::section_title(l10n::tr("当前生效的键位")))
         .child(settings::choice_buttons(names, selected, pick))
         .into_element();
     let body = {
@@ -580,17 +599,23 @@ fn layers_card(state: Signal<PrefsState>) -> AnyElement {
             settings::table(&[(170.0, "键位"), (0.0, "动作")], rows)
         })
     };
-    settings::box_card()
-        .child(header)
-        .child(when(
-            {
-                let state = state.clone();
-                move || state.with(|s| enabled_layers(&s.config).is_empty())
-            },
-            || widgets::empty_hint(l10n::tr("加载中…")),
-        ))
-        .child(body)
-        .into_element()
+    settings::section(
+        l10n::tr("当前生效的键位"),
+        view()
+            .flex_col()
+            .w_full()
+            .gap(px(10.0))
+            .child(header)
+            .child(when(
+                {
+                    let state = state.clone();
+                    move || state.with(|s| enabled_layers(&s.config).is_empty())
+                },
+                || widgets::empty_hint(l10n::tr("加载中…")),
+            ))
+            .child(body)
+            .into_element(),
+    )
 }
 
 /// 绑定表的一行：键位列每个键一个键帽（`keys` 按空格拆），动作列是说明。
@@ -608,6 +633,7 @@ fn binding_row(binding: Binding) -> Vec<AnyElement> {
         describe_action(&action)
     })
     .text_size(px(settings::SMALL))
+    .line_height(px(18.0))
     .text_color(widgets::foreground())
     .into_element();
     vec![keys, description]

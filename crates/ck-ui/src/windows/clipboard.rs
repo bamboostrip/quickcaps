@@ -135,15 +135,21 @@ pub async fn fetch(state: Signal<ClipState>) {
     {
         Ok(reply) => {
             let items = parse_items(&reply);
-            // 只记数量和类型，不记内容（剪贴板是用户隐私）
-            let images = items.iter().filter(|it| it.is_image()).count();
-            let thumbs = items.iter().filter(|it| it.thumb().is_some()).count();
-            log::info!("剪贴板历史: {} 条（图片 {images}，缩略图 {thumbs}）", items.len());
-            state.update(|s| {
-                s.items = items;
-                s.loaded = true;
-                s.error = None;
-            })
+            // 反复 show（快速连按快捷键）时列表多半没变：不写信号就不触发整窗重建。
+            let unchanged = state.with_untracked(|s| s.loaded && s.error.is_none() && s.items == items);
+            if unchanged {
+                log::debug!("剪贴板历史: {} 条（无变化）", items.len());
+            } else {
+                // 只记数量和类型，不记内容（剪贴板是用户隐私）
+                let images = items.iter().filter(|it| it.is_image()).count();
+                let thumbs = items.iter().filter(|it| it.thumb().is_some()).count();
+                log::info!("剪贴板历史: {} 条（图片 {images}，缩略图 {thumbs}）", items.len());
+                state.update(|s| {
+                    s.items = items;
+                    s.loaded = true;
+                    s.error = None;
+                })
+            }
         }
         Err(e) => {
             log::warn!("读取剪贴板历史失败: {e}");
@@ -157,11 +163,13 @@ pub async fn fetch(state: Signal<ClipState>) {
 
 /// 跟进引擎：拉一次 → 订阅事件（`/qxf/clipboard/updated`、再次 show 时重拉）。
 async fn follow(state: Signal<ClipState>) {
-    fetch(state.clone()).await;
     let Some(handle) = ipc::handle() else {
+        fetch(state).await;
         return;
     };
+    // 先订阅再拉取，避免拉取与订阅之间到达的 clipboard/updated / show 事件被丢掉。
     let mut events = handle.subscribe();
+    fetch(state.clone()).await;
     loop {
         match events.recv().await {
             Ok(v) if v["path"] == ck_core::ipc::routes::EVT_CLIPBOARD_UPDATED || is_show_event_for(&v, "clipboard") => {
@@ -188,7 +196,7 @@ pub fn paste(id: i64) {
             .await
         {
             log::warn!("粘贴剪贴板记录 #{id} 失败: {e}");
-            settings::toast(&e);
+            settings::toast_raw(&e);
         }
     });
 }
@@ -204,7 +212,7 @@ pub fn clear(state: Signal<ClipState>) {
             .await
         {
             log::warn!("清空剪贴板历史失败: {e}");
-            settings::toast(&e);
+            settings::toast_raw(&e);
         }
         fetch(state).await;
     });
@@ -214,6 +222,7 @@ pub fn clear(state: Signal<ClipState>) {
 #[component]
 pub fn Clipboard() -> impl IntoElement {
     let state = state();
+    super::bind_escape_to_hide("clipboard");
     spawn(follow(state.clone()));
     content(state)
 }
@@ -273,8 +282,8 @@ fn empty_state() -> AnyElement {
         .justify_center()
         .py(px(28.0))
         .px(px(14.0))
-        .child(text(l10n::tr("还没有历史记录")).text_size(px(11.9)).text_color(widgets::mute()))
-        .child(text(l10n::tr("复制一段文字或一张图片试试")).text_size(px(11.9)).text_color(widgets::mute()))
+        .child(text(l10n::tr("还没有历史记录")).text_size(px(12.5)).line_height(px(18.0)).text_color(widgets::mute()))
+        .child(text(l10n::tr("复制一段文字或一张图片试试")).text_size(px(12.5)).line_height(px(18.0)).text_color(widgets::mute()))
         .into_element()
 }
 
@@ -292,20 +301,20 @@ fn row(index: usize, item: &ClipItem) -> AnyElement {
                 image(url)
                     .max_w_full()
                     .max_h(px(110.0))
-                    .rounded(px(6.0))
+                    .rounded(px(8.0))
                     .object_fit(ResizeMode::Contain),
             )
             .into_element(),
         None if item.is_image() => view()
             .flex_1()
             .min_w(px(0.0))
-            .child(text(l10n::tr("（图片）")).text_size(px(9.8)).text_color(widgets::secondary()))
+            .child(text(l10n::tr("（图片）")).text_size(px(11.5)).line_height(px(16.0)).text_color(widgets::secondary()))
             .into_element(),
         None => text(item.preview())
             .flex_1()
             .min_w(px(0.0))
-            .text_size(px(11.5))
-            .line_height(px(16.7))
+            .text_size(px(12.5))
+            .line_height(px(18.0))
             .text_color(widgets::foreground())
             .number_of_lines(3)
             .into_element(),
@@ -412,7 +421,7 @@ mod tests {
         let mut app = mount(ClipState { loaded: true, items, error: None });
         app.wait_for("剪贴板历史").expect("标题");
         let texts = app.screen().texts().join(" | ");
-        for expected in ["清空", "×", "第一条 **粗体** not italic!", "最近", "#881", "png 1920x1080", "（图片）", "#880", "C:/a.txt", "#879"] {
+        for expected in ["清空", "第一条 **粗体** not italic!", "最近", "#881", "png 1920x1080", "（图片）", "#880", "C:/a.txt", "#879"] {
             assert!(texts.contains(expected), "缺 {expected:?}: {texts}");
         }
         drop(app);

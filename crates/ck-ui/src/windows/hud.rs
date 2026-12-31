@@ -11,6 +11,7 @@ use tokio::sync::broadcast;
 use crate::{
     ipc::{self, Candidate},
     widgets,
+    windows::preferences::l10n,
 };
 
 /// HUD 当前状态（全局信号，引擎线程读写）。
@@ -89,6 +90,8 @@ async fn follow(state: Signal<HudState>) {
     let Some(handle) = ipc::handle() else {
         return;
     };
+    // 先订阅再拉初始状态：避免两个请求期间到达的事件被丢掉。
+    let mut events = handle.subscribe();
     if let Ok(v) = handle
         .request(ck_core::ipc::routes::LAYER_STACK, Value::Null)
         .await
@@ -104,7 +107,6 @@ async fn follow(state: Signal<HudState>) {
     {
         state.update(|s| s.merge(&v));
     }
-    let mut events = handle.subscribe();
     loop {
         match events.recv().await {
             Ok(v) => match v["path"].as_str().unwrap_or("") {
@@ -170,10 +172,10 @@ fn hud_column(column: ReadSignal<HudColumn>) -> AnyElement {
         .gap(px(1.4))
         .child(
             view()
-                .rounded(px(3.0))
-                .px(px(4.0))
-                .py(px(1.0))
-                .bg(move || theme().primary.opacity(0.85))
+                .rounded(px(6.0))
+                .px(px(5.0))
+                .py(px(2.0))
+                .bg(move || theme().primary.opacity(0.88))
                 .child(
                     widgets::mono(move || key.with(|c| c.key.clone()))
                         .text_size(px(10.9))
@@ -186,10 +188,14 @@ fn hud_column(column: ReadSignal<HudColumn>) -> AnyElement {
             move || labels.with(|c| c.labels.clone()),
             |label: &String| label.clone(),
             |label, _| {
-                text(move || label.get())
-                    .text_size(px(10.1))
-                    .text_color(widgets::fixed(0xffffff).opacity(0.9))
-                    .text_shadow(widgets::hud_shadow())
+                text(move || {
+                    crate::locale::signal().get();
+                    l10n::translate(&label.get())
+                })
+                .text_size(px(10.5))
+                .line_height(px(14.0))
+                .text_color(widgets::fixed(0xffffff).opacity(0.9))
+                .text_shadow(widgets::hud_shadow())
             },
         ))
         .into_element()

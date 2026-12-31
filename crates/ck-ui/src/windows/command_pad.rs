@@ -84,7 +84,7 @@ pub fn clamp_selection(selected: usize, len: usize) -> usize {
 pub fn move_selection(selected: usize, len: usize, step: Step) -> usize {
     match step {
         Step::Down => if len == 0 { 0 } else { (selected + 1).min(len - 1) },
-        Step::Up => selected.saturating_sub(1),
+        Step::Up => if len == 0 { 0 } else { selected.min(len - 1).saturating_sub(1) },
     }
 }
 
@@ -95,10 +95,12 @@ pub fn run_payload(item: &CommandItem) -> Value {
 
 /// 清掉关键字与选中项（旧版每次打开都重渲染，所以总是干净的）。
 pub fn reset(state: Signal<PadState>) {
-    state.update(|s| {
-        s.keyword = String::new();
-        s.selected = 0;
-    })
+    if state.with_untracked(|s| !s.keyword.is_empty() || s.selected != 0) {
+        state.update(|s| {
+            s.keyword = String::new();
+            s.selected = 0;
+        });
+    }
 }
 
 /// 拉一次 `/qxe/commands` 写进状态（保留当前关键字）。
@@ -109,12 +111,20 @@ pub async fn fetch(state: Signal<PadState>) {
     match handle.request(ck_core::ipc::routes::COMMANDS, Value::Null).await {
         Ok(reply) => {
             let items = cheat_sheet::parse_items(&reply);
-            log::info!("命令面板: {} 条命令", items.len());
-            state.update(|s| {
-                s.items = items;
-                s.loaded = true;
-                s.error = None;
-            })
+            // 反复 show（比如快速连按快捷键）时列表多半没变：不写信号就不触发整窗重建。
+            let unchanged = state.with_untracked(|s| s.loaded && s.error.is_none() && s.items == items);
+            if unchanged {
+                log::debug!("命令面板: {} 条命令（无变化）", items.len());
+            } else {
+                log::info!("命令面板: {} 条命令", items.len());
+                state.update(|s| {
+                    s.items = items;
+                    s.loaded = true;
+                    s.error = None;
+                    // 配置重载后列表可能变短，选中项要夹回范围内，否则回车无反应、高亮也消失。
+                    s.selected = clamp_selection(s.selected, filter(&s.items, &s.keyword).len());
+                });
+            }
         }
         Err(e) => {
             log::warn!("读取命令列表失败: {e}");
@@ -149,20 +159,26 @@ pub fn restore_prev() -> bool {
     let Some(name) = PREV_WINDOW.with(|p| p.borrow_mut().take()) else {
         return false;
     };
+    // 只还给仍然可见的窗口：被互斥面板顶掉后隐藏的窗口不能又被 focus 回来。
     match super::opened(&name) {
-        Some(window) => {
+        Some(window) if super::is_visible(&name) => {
             window.focus();
             log::info!("命令面板关闭，焦点还给 {name}");
             true
         }
-        None => false,
+        _ => false,
     }
+}
+
+/// 丢掉记下的前窗（被别的面板顶掉时用，不还原焦点）。
+pub fn forget_prev() {
+    PREV_WINDOW.with(|p| *p.borrow_mut() = None);
 }
 
 /// 收起面板（关闭按钮 / Escape）：先还原前窗，再隐藏，顺手清空关键字与选中项。
 pub fn hide_pad() {
     restore_prev();
-    PREV_WINDOW.with(|p| *p.borrow_mut() = None);
+    forget_prev();
     hide_and_reset();
 }
 
@@ -184,7 +200,7 @@ pub fn run(item: CommandItem) {
         };
         if let Err(e) = handle.request(ck_core::ipc::routes::RUN_ACTION, run_payload(&item)).await {
             log::warn!("执行命令失败: {e}");
-            settings::toast(&e);
+            settings::toast_raw(&e);
         }
     });
 }
@@ -216,11 +232,13 @@ fn bind_keys(state: Signal<PadState>) {
 
 /// 跟进引擎：拉一次 → 订阅事件（配置重载重拉；引擎再次 show 本窗口时重拉并清空上次的关键字）。
 async fn follow(state: Signal<PadState>) {
-    fetch(state.clone()).await;
     let Some(handle) = ipc::handle() else {
+        fetch(state).await;
         return;
     };
+    // 先订阅再拉取，避免拉取与订阅之间到达的 show / 重载事件被丢掉。
     let mut events = handle.subscribe();
+    fetch(state.clone()).await;
     loop {
         match events.recv().await {
             Ok(v) if v["path"] == ck_core::ipc::routes::EVT_CONFIG_RELOADED => fetch(state.clone()).await,
@@ -240,9 +258,8 @@ async fn follow(state: Signal<PadState>) {
 #[component]
 pub fn CommandPad() -> impl IntoElement {
     let state = state();
-    // 趁面板还没抢到焦点，记下持焦点的 QuickCaps 窗口
-    let prev = capture_prev("command-pad");
-    log::info!("命令面板打开，之前聚焦的窗口: {prev:?}");
+    // 前窗簿记在 windows::apply_action 显示/聚焦面板之前做（组件体只在首次建窗时跑一次，
+    // 窗口隐藏后再显示不会重建，放在这里第二次打开就拿不到前窗了）。
     bind_keys(state.clone());
     spawn(follow(state.clone()));
     content(state)
@@ -264,7 +281,8 @@ pub fn content(state: Signal<PadState>) -> AnyElement {
     );
     widgets::mini(
         l10n::tr("命令面板"),
-        Some(widgets::close_button("command-pad")),
+        // 关闭按钮与 Escape 走同一条路径：还原前窗焦点、清空关键字与选中项。
+        Some(widgets::close_button_action(hide_pad)),
         view()
             .flex_1()
             .flex_col()
@@ -313,8 +331,8 @@ fn row(selected: bool, item: &CommandItem) -> AnyElement {
             text(keymap::describe_action(&item.action))
                 .flex_1()
                 .min_w(px(0.0))
-                .text_size(px(11.5))
-                .line_height(px(16.7))
+                .text_size(px(12.5))
+                .line_height(px(18.0))
                 .text_color(widgets::foreground())
                 .number_of_lines(3),
         )
@@ -365,6 +383,9 @@ mod tests {
         assert_eq!(move_selection(1, 3, Step::Down), 2);
         assert_eq!(move_selection(1, 3, Step::Up), 0);
         assert_eq!(move_selection(5, 0, Step::Down), 0, "没有候选时停在 0");
+        assert_eq!(move_selection(5, 2, Step::Up), 0, "越界选中先夹回末尾再上移");
+        assert_eq!(move_selection(4, 2, Step::Up), 0, "越界选中上移不跳过末尾项");
+        assert_eq!(move_selection(4, 0, Step::Up), 0, "没有候选时停在 0");
         // 过滤后变短：选中下标夹回去
         assert_eq!(clamp_selection(3, 2), 1);
         assert_eq!(clamp_selection(0, 0), 0);
@@ -415,7 +436,7 @@ mod tests {
         app.wait_for("命令面板").expect("标题");
         let texts = app.screen().texts().join(" | ");
         // 键帽按空格切段、每段整块（cx-m-a 不拆成 cx / m / a）
-        for expected in ["cx-.", "发送按键 shift-ctrl-right", "激活窗口", "cx-0", "cx-m-a", "ctrl-b", "发送按键 ctrl-a", "cx-j", "退出当前层", "nav", "×"] {
+        for expected in ["cx-.", "发送按键 shift-ctrl-right", "激活窗口", "cx-0", "cx-m-a", "ctrl-b", "发送按键 ctrl-a", "cx-j", "退出当前层", "nav"] {
             assert!(texts.contains(expected), "缺 {expected:?}: {texts}");
         }
         assert!(!app.screen().texts().iter().any(|t| *t == "shift"), "键帽不拆键: {texts}");

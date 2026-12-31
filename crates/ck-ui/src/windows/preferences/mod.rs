@@ -18,13 +18,15 @@ pub mod schemes;
 pub mod settings;
 pub mod store;
 
+use std::rc::Rc;
+
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::widgets;
 
-/// 侧栏宽度（旧版 `.layout__side` 220px）。
-const SIDE: f32 = 220.0;
+/// 侧栏宽度（macOS 设置风格，略宽于旧版）。
+const SIDE: f32 = 232.0;
 
 /// `preferences` 窗口的内容。
 #[component]
@@ -51,18 +53,34 @@ fn sidebar(state: Signal<store::PrefsState>) -> AnyElement {
         .w(px(SIDE))
         .h_full()
         .flex_col()
-        .border_r_1()
-        .border_color(widgets::border_light())
+        .bg(widgets::sidebar_bg())
+        .child(
+            view()
+                .w_full()
+                .px(px(14.0))
+                .pt(px(18.0))
+                .pb(px(10.0))
+                .child(brand(state.clone())),
+        )
         .child(
             scroll()
-                .flex_col()
-                .pt(px(21.0))
-                .px(px(10.5))
-                .pb(px(21.0))
-                .child(brand(state.clone()))
-                .child(menu_label(l10n::tr("设置")))
-                .child(tabs())
-                .child(menu_label(l10n::tr("状态")))
+                .flex_1()
+                .w_full()
+                .child(
+                    view()
+                        .flex_col()
+                        .w_full()
+                        .px(px(12.0))
+                        .pb(px(10.0))
+                        .child(menu_label(l10n::tr("设置")))
+                        .child(tabs()),
+                ),
+        )
+        .child(
+            view()
+                .w_full()
+                .px(px(14.0))
+                .pb(px(14.0))
                 .child(status(state)),
         )
         .into_element()
@@ -76,52 +94,23 @@ fn brand(state: Signal<store::PrefsState>) -> AnyElement {
             format!("v{v}")
         })
     };
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(8.4))
-        .px(px(10.5))
-        .pt(px(3.5))
-        .pb(px(14.0))
-        .child(
-            view()
-                .size(px(28.0))
-                .rounded(px(8.0))
-                .bg(move || theme().primary)
-                .items_center()
-                .justify_center()
-                .child(
-                    text("快")
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(move || theme().primary_foreground),
-                ),
-        )
-        .child(
-            view()
-                .flex_col()
-                .min_w(px(0.0))
-                .child(
-                    text("快键 QuickCaps")
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .line_height(px(15.4))
-                        .text_color(widgets::strong()),
-                )
-                .child(text(version).text_size(px(10.1)).text_color(widgets::mute())),
-        )
-        .into_element()
+    let name = move || {
+        crate::locale::signal().get();
+        l10n::translate("快键 QuickCaps")
+    };
+    widgets::brand_row(name, version)
 }
 
 /// 菜单分组标题（`.menu-label`：.75rem、text-mute）。
 fn menu_label(label: impl Fn() -> String + 'static) -> AnyElement {
     text(label)
-        .text_size(px(10.5))
+        .text_size(px(11.0))
+        .line_height(px(14.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(widgets::mute())
-        .px(px(10.5))
-        .pt(px(10.5))
-        .pb(px(4.0))
+        .px(px(10.0))
+        .pt(px(10.0))
+        .pb(px(6.0))
         .into_element()
 }
 
@@ -130,7 +119,7 @@ fn tabs() -> AnyElement {
     let current = store::tab();
     view()
         .flex_col()
-        .gap(px(1.4))
+        .gap(px(2.0))
         .children(store::TABS.iter().map(|id| {
             let current = current.clone();
             tab_item(id, move || current.with(|t| t.0) == *id)
@@ -139,27 +128,46 @@ fn tabs() -> AnyElement {
 }
 
 fn tab_item(id: &'static str, active: impl Fn() -> bool + 'static) -> AnyElement {
-    let active = std::rc::Rc::new(active);
+    let active = Rc::new(active);
+    let active_icon = active.clone();
     let active_text = active.clone();
+    let active_bg = active.clone();
     view()
         .w_full()
         .flex_row()
         .items_center()
-        .px(px(10.5))
-        .py(px(7.0))
-        .rounded(px(4.0))
+        .h(px(36.0))
+        .gap(px(10.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
         .cursor(Cursor::Pointer)
-        .bg(move || if active() { theme().muted } else { theme().background })
-        .hover(|s| s.bg(theme().accent))
+        .bg(move || if active_bg() { widgets::sidebar_active()() } else { widgets::sidebar_bg()() })
+        .hover(|s| s.bg(widgets::sidebar_hover()()))
         .on_press(move || store::tab().set(store::Tab(id)))
         .child(
+            widgets::icon(tab_icon(id), 15.0)
+                .text_color(move || if active_icon() { theme().primary } else { theme().muted_foreground }),
+        )
+        .child(
             text(l10n::tr(tab_label(id)))
-                .text_size(px(14.0))
-                .text_color(move || {
-                    if active_text() { theme().color("text-strong").unwrap_or_else(|| theme().foreground) } else { theme().foreground }
-                }),
+                .text_size(px(13.5))
+                .line_height(px(18.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || if active_text() { widgets::strong()() } else { widgets::foreground()() }),
         )
         .into_element()
+}
+
+/// 标签页图标（线性 SVG）。
+fn tab_icon(id: &str) -> &'static str {
+    match id {
+        "general" => widgets::ICON_SLIDERS,
+        "keymap" => widgets::ICON_KEYBOARD,
+        "schemes" => widgets::ICON_LAYERS,
+        "advanced" => widgets::ICON_SLIDERS_VERTICAL,
+        "apps" => widgets::ICON_GRID,
+        _ => widgets::ICON_INFO,
+    }
 }
 
 /// 标签 id → 源文案。
@@ -185,32 +193,47 @@ fn status(state: Signal<store::PrefsState>) -> AnyElement {
     let layer = move || state.with(|s| s.layer.clone());
     view()
         .flex_col()
+        .w_full()
         .gap(px(7.0))
-        .px(px(10.5))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(widgets::border_light())
+        .bg(move || theme().card)
+        .px(px(12.0))
+        .py(px(10.0))
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .h(px(21.0))
-                .gap(px(7.0))
+                .gap(px(8.0))
                 .child(
-                    text("●").text_size(px(8.0)).text_color(move || {
-                        if online() { theme().color("success").unwrap_or_else(|| theme().primary) } else { theme().destructive }
-                    }),
+                    view()
+                        .size(px(8.0))
+                        .rounded(px(4.0))
+                        .bg(move || if online() { widgets::success()() } else { theme().destructive }),
                 )
-                .child(settings::tag(
-                    move || if online() { l10n::translate("引擎已连接") } else { l10n::translate("未连接") },
-                    settings::TagKind::Success,
-                )),
+                .child(
+                    text(move || if online() { l10n::translate("引擎已连接") } else { l10n::translate("未连接") })
+                        .text_size(px(12.5))
+                        .line_height(px(16.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || if online() { widgets::strong()() } else { theme().destructive }),
+                ),
         )
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .h(px(21.0))
-                .gap(px(7.0))
-                .child(text("◈").text_size(px(8.0)).text_color(widgets::mute()))
-                .child(settings::tag(move || l10n::translate(&layer()), settings::TagKind::Light)),
+                .gap(px(6.0))
+                .child(widgets::icon(widgets::ICON_LAYERS, 12.0).text_color(widgets::mute()))
+                .child(
+                    widgets::mono(move || l10n::translate(&layer()))
+                        .text_size(px(11.0))
+                        .line_height(px(14.0))
+                        .text_color(widgets::mute())
+                        .flex_1()
+                        .truncate(),
+                ),
         )
         .into_element()
 }
@@ -220,12 +243,14 @@ fn main_area(state: Signal<store::PrefsState>) -> AnyElement {
     scroll()
         .flex_1()
         .h_full()
-        .px(px(21.0))
-        .py(px(21.0))
+        .px(px(28.0))
+        .py(px(24.0))
         .child(
             view()
                 .flex_col()
                 .w_full()
+                .max_w(px(820.0))
+                .self_center()
                 .child(load_notice(state.clone()))
                 .child(dynamic(tab_body)),
         )
@@ -260,9 +285,17 @@ fn offline_banner(err: String, starting: Signal<bool>) -> AnyElement {
         settings::button(l10n::tr("启动引擎"), settings::ButtonKind::Primary, move || {
             starting.set(true);
             spawn(async move {
-                if let Err(e) = crate::engine::spawn() {
-                    starting.set(false);
-                    settings::alert(e).await;
+                // engine::spawn 会同步跑 tasklist（几十到几百毫秒），放到工作线程，别卡住界面线程。
+                match blocking(crate::engine::spawn).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => {
+                        starting.set(false);
+                        settings::alert_raw(e).await;
+                    }
+                    Err(e) => {
+                        starting.set(false);
+                        settings::alert_raw(l10n::tr_format("启动引擎失败: {}", &[&e.to_string()])).await;
+                    }
                 }
             });
         })

@@ -9,6 +9,7 @@ SetCompressorDictSize 64
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
 !include "x64.nsh"
 
 !define APP_NAME        "QuickCaps"
@@ -211,6 +212,16 @@ Function .onInit
   !insertmacro MUI_LANGDLL_SAVELANGUAGE
 
   StrCpy $UsageFile "$(USAGE_FILE)"
+
+  ; 升级安装沿用已有「开机自动启动」状态：已有 Run 项就保持勾选；已安装但 Run 项已被
+  ; 用户在设置里关掉（或本来就没有），就默认不勾，避免装一次更新又把它悄悄打开。
+  ReadRegStr $0 HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${APP_NAME}"
+  ${If} $0 == ""
+    ReadRegStr $1 HKCU "${APP_KEY}" "InstallDir"
+    ${If} $1 != ""
+      SectionSetFlags ${SecAutostart} 0
+    ${EndIf}
+  ${EndIf}
 
   ; 命令行 /S 静默安装时默认不勾选自动启动
   ${If} ${Silent}

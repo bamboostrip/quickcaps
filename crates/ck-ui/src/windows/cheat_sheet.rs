@@ -102,7 +102,7 @@ pub fn normalize_query(keyword: &str) -> String {
 pub fn matches(item: &CommandItem, group: &str, query: &str) -> bool {
     query.is_empty()
         || item.keys.to_lowercase().contains(query)
-        || item.label.to_lowercase().contains(query)
+        || l10n::translate(&item.label).to_lowercase().contains(query)
         || group.to_lowercase().contains(query)
 }
 
@@ -134,7 +134,8 @@ pub fn row_label(item: &CommandItem) -> String {
     if item.label.is_empty() {
         keymap::describe_action(&item.action)
     } else {
-        item.label.clone()
+        // 引擎给的 label 是中文源串（动作说明），英文界面下要按当前语言翻译。
+        l10n::translate(&item.label)
     }
 }
 
@@ -160,12 +161,18 @@ pub async fn fetch(state: Signal<CsState>) {
     match handle.request(ck_core::ipc::routes::COMMANDS, Value::Null).await {
         Ok(reply) => {
             let items = parse_items(&reply);
-            log::info!("速查表: {} 条键位，{} 个层", items.len(), group_items(&items).len());
-            state.update(|s| {
-                s.items = items;
-                s.loaded = true;
-                s.error = None;
-            })
+            // 反复 show（快速连按快捷键）时列表多半没变：不写信号就不触发整窗重建。
+            let unchanged = state.with_untracked(|s| s.loaded && s.error.is_none() && s.items == items);
+            if unchanged {
+                log::debug!("速查表: {} 条键位（无变化）", items.len());
+            } else {
+                log::info!("速查表: {} 条键位，{} 个层", items.len(), group_items(&items).len());
+                state.update(|s| {
+                    s.items = items;
+                    s.loaded = true;
+                    s.error = None;
+                });
+            }
         }
         Err(e) => {
             log::warn!("读取速查表失败: {e}");
@@ -177,7 +184,7 @@ pub async fn fetch(state: Signal<CsState>) {
     }
 }
 
-/// 引擎再次显示本窗口？`/qxf/window/action`（或 `/qxf/show-window`）的 `window` 是速查表且 `action` 为 show。
+/// 引擎再次显示本窗口？`/qxf/window/action`（或 `/qxf/show-window`）的 `window` 是速查表且 `action` 为 show / toggle。
 pub fn is_show_event(v: &Value) -> bool {
     is_show_event_for(v, "cheat-sheet")
 }
@@ -190,17 +197,20 @@ pub fn is_show_event_for(v: &Value, window: &str) -> bool {
     }
     let name = super::canonical_window(v["data"]["window"].as_str().unwrap_or(""));
     // 引擎发的是小写名；PascalCase 先规范化，其余大小写不敏感
-    name.eq_ignore_ascii_case(window)
-        && v["data"]["action"].as_str().unwrap_or("show") == "show"
+    let action = v["data"]["action"].as_str().unwrap_or("show");
+    // toggle 也可能把面板重新显示出来：同样刷新（隐藏时若数据没变会被 fetch 的无变化判断跳过重绘）。
+    name.eq_ignore_ascii_case(window) && matches!(action, "show" | "toggle")
 }
 
 /// 跟进引擎：拉一次 → 订阅事件（配置重载 / 再次 show 时重拉）。
 async fn follow(state: Signal<CsState>) {
-    fetch(state.clone()).await;
     let Some(handle) = ipc::handle() else {
+        fetch(state).await;
         return;
     };
+    // 先订阅再拉取，避免拉取与订阅之间到达的 show / 重载事件被丢掉。
     let mut events = handle.subscribe();
+    fetch(state.clone()).await;
     loop {
         match events.recv().await {
             Ok(v) if v["path"] == ck_core::ipc::routes::EVT_CONFIG_RELOADED || is_show_event(&v) => {
@@ -218,6 +228,7 @@ async fn follow(state: Signal<CsState>) {
 #[component]
 pub fn CheatSheet() -> impl IntoElement {
     let state = state();
+    super::bind_escape_to_hide("cheat-sheet");
     spawn(follow(state.clone()));
     content(state)
 }
@@ -239,10 +250,15 @@ pub fn content(state: Signal<CsState>) -> AnyElement {
             count_text(shown, s.items.len(), !normalize_query(&s.keyword).is_empty())
         })
     };
+    // 受控搜索框：文本跟全局 CsState.keyword 走，关窗再开时输入框和过滤结果不会分叉。
     let keyword_state = state.clone();
-    let search = widgets::search_box(l10n::tr("搜索键位 / 动作 / 层…"), true, move |text: &str| {
-        keyword_state.update(|s| s.keyword = text.to_owned())
-    });
+    let keyword_value = state.clone();
+    let search = widgets::search_box_with(
+        move || keyword_value.with(|s| s.keyword.clone()),
+        l10n::tr("搜索键位 / 动作 / 层…"),
+        true,
+        move |text: &str| keyword_state.update(|s| s.keyword = text.to_owned()),
+    );
     // 标题行尾部：计数标签 + 关闭按钮（旧版 `.mini-head` 里的 `#cs-count` 与 `.mini-close`）
     let trailing = view()
         .flex_row()
@@ -267,6 +283,8 @@ pub fn content(state: Signal<CsState>) -> AnyElement {
 
 /// 分组列表：随状态整块重画（数据量小，重建最省事）。
 fn list(state: Signal<CsState>) -> AnyElement {
+    // 读一下语言信号：切换语言时列表（含引擎 label 的翻译）跟着重画。
+    crate::locale::signal().get();
     let s = state.get();
     let placeholder = |text: &'static str| widgets::empty_hint(l10n::tr(text)).into_element();
     if !s.loaded {
@@ -427,6 +445,7 @@ mod tests {
     #[test]
     fn show_event_matches_this_window_only() {
         assert!(is_show_event(&json!({ "path": "/qxf/window/action", "data": { "window": "cheat-sheet", "action": "show" } })));
+        assert!(is_show_event(&json!({ "path": "/qxf/window/action", "data": { "window": "cheat-sheet", "action": "toggle" } })), "toggle 也可能重新显示面板");
         assert!(is_show_event(&json!({ "path": "/qxf/show-window", "data": { "window": "CheatSheet" } })), "缺省 action 为 show，PascalCase 也认");
         assert!(!is_show_event(&json!({ "path": "/qxf/window/action", "data": { "window": "cheat-sheet", "action": "hide" } })));
         assert!(!is_show_event(&json!({ "path": "/qxf/window/action", "data": { "window": "clipboard", "action": "show" } })));
@@ -474,7 +493,7 @@ mod tests {
         let texts = app.screen().texts().join(" | ");
         for expected in [
             "快捷键速查表", "QuickCaps 1.0 (Windows)", "2", "cx", ".", "shift", "ctrl", "right",
-            "发送按键: shift-ctrl-right", "激活窗口 10", "默认层", "1", "m", "a", "+", "ctrl", "b", "发送按键 ctrl-a", "×",
+            "发送按键: shift-ctrl-right", "激活窗口 10", "默认层", "1", "m", "a", "+", "ctrl", "b", "发送按键 ctrl-a",
         ] {
             assert!(texts.contains(expected), "缺 {expected:?}: {texts}");
         }
@@ -489,6 +508,11 @@ mod tests {
         let texts = app.screen().texts().join(" | ");
         assert!(texts.contains("发送按键 ctrl-a"), "{texts}");
         assert!(!texts.contains("激活窗口 10"), "不匹配的行不显示: {texts}");
+        // 搜索框是受控的：关窗再开（全局 keyword 还在）时输入框必须显示同一个关键字，不能是空框。
+        assert!(
+            app.screen().matches("text: CX-M ").expect("selector"),
+            "搜索框应显示全局关键字: {texts}"
+        );
         drop(app);
 
         // 没有匹配

@@ -3,8 +3,9 @@
 //! 小窗外壳（标题「键盘图（基础层）」+ 关闭按钮）+ 14 列的键盘网格 + 一句「高亮 = 基础层已绑定（悬停看动作）」。
 //! 数据来自 `/qxe/config`：启用的层里 `type == "base"` 的那个（没有就第一个启用的层，见 [`base_layer`]）的条目按
 //! `keys` 小写建索引；每个键先查 `cx-<键>` 再查 `<键>`（旧版 `bound.get('cx-' + k) || bound.get(k)`，见 [`lookup`]）。
-//! 查到的键：主色边框、主色 18% 底色、text-strong，悬停半秒弹出动作说明（NSH 的 tooltip：核心在指针停留后
-//! 自动显示的提示浮层，内容由我们画）；没查到：浅边框、卡片底色、次级字色。格子内边距 7px 4px、圆角 6、0.7rem、居中、间距 5px。
+//! 查到的键：主色边框、主色 18% 底色、text-strong；没查到：浅边框、卡片底色、次级字色。格子内边距 7px 4px、圆角 6、0.7rem、居中、间距 5px。
+//! 悬停反馈两路：NSH 的 tooltip 浮层（指针停留半秒显示动作说明）+ 底部说明行立即换成
+//! 「键 → 动作」——浮层在部分窗口状态/多窗口叠放时不显示，说明行在窗口内，始终可见。
 //!
 //! 网格与旧版的差别：旧版把 5 行键名摊平塞进 14 列的 CSS grid，第 3~5 行因此错位（shift 接在主行末尾……）。
 //! 这里每行仍是旧版那一行的键、顺序不变，只是让宽键（enter / shift / 底行的 ctrl / space）跨列，凑满 14 列。
@@ -121,6 +122,11 @@ pub fn state() -> Signal<KmState> {
     global::<KmState>()
 }
 
+/// 当前鼠标悬停的键名。独立于 [`KmState`]：悬停只重画底部说明行，不重建整张键盘。
+pub fn hover_key() -> Signal<Option<&'static str>> {
+    global::<Option<&'static str>>()
+}
+
 /// 拉一次 `/qxe/config`，取基础层的绑定写进状态。
 pub async fn fetch(state: Signal<KmState>) {
     let Some(handle) = ipc::handle() else {
@@ -130,20 +136,26 @@ pub async fn fetch(state: Signal<KmState>) {
         Ok(reply) => {
             let base = base_layer(&reply["config"]);
             let bound = base.as_ref().map(bound_map).unwrap_or_default();
-            let highlighted = ROWS
-                .iter()
-                .flat_map(|row| row.iter())
-                .filter(|key| classify(&bound, key.name) == CellKind::Bound)
-                .count();
-            match &base {
-                Some(base) => log::info!("键盘图: 基础层 {}，{} 条绑定，{} 个键高亮", base.name, bound.len(), highlighted),
-                None => log::info!("键盘图: 配置里没有启用的层"),
+            // 反复 show（快速连按快捷键）时配置多半没变：不写信号就不触发整窗重建。
+            let unchanged = state.with_untracked(|s| s.loaded && s.error.is_none() && s.bound == bound);
+            if unchanged {
+                log::debug!("键盘图: 配置无变化");
+            } else {
+                let highlighted = ROWS
+                    .iter()
+                    .flat_map(|row| row.iter())
+                    .filter(|key| classify(&bound, key.name) == CellKind::Bound)
+                    .count();
+                match &base {
+                    Some(base) => log::info!("键盘图: 基础层 {}，{} 条绑定，{} 个键高亮", base.name, bound.len(), highlighted),
+                    None => log::info!("键盘图: 配置里没有启用的层"),
+                }
+                state.update(|s| {
+                    s.bound = bound;
+                    s.loaded = true;
+                    s.error = None;
+                });
             }
-            state.update(|s| {
-                s.bound = bound;
-                s.loaded = true;
-                s.error = None;
-            });
         }
         Err(e) => {
             log::warn!("读取键盘图失败: {e}");
@@ -157,11 +169,13 @@ pub async fn fetch(state: Signal<KmState>) {
 
 /// 跟进引擎：拉一次 → 订阅事件（配置重载 / 再次 show 时重拉）。
 async fn follow(state: Signal<KmState>) {
-    fetch(state.clone()).await;
     let Some(handle) = ipc::handle() else {
+        fetch(state).await;
         return;
     };
+    // 先订阅再拉取，避免拉取与订阅之间到达的重载 / show 事件被丢掉。
     let mut events = handle.subscribe();
+    fetch(state.clone()).await;
     loop {
         match events.recv().await {
             Ok(v) if v["path"] == ck_core::ipc::routes::EVT_CONFIG_RELOADED || is_show_event_for(&v, "keyboard-map") => {
@@ -178,12 +192,14 @@ async fn follow(state: Signal<KmState>) {
 #[component]
 pub fn KeyboardMap() -> impl IntoElement {
     let state = state();
+    super::bind_escape_to_hide("keyboard-map");
     spawn(follow(state.clone()));
     content(state)
 }
 
 /// 窗口主体：外壳 + 网格 + 说明（测试里注入状态后直接挂这个）。
 pub fn content(state: Signal<KmState>) -> AnyElement {
+    let hint_state = state.clone();
     widgets::mini(
         l10n::tr("键盘图（基础层）"),
         Some(widgets::close_button("keyboard-map")),
@@ -191,15 +207,38 @@ pub fn content(state: Signal<KmState>) -> AnyElement {
             view()
                 .flex_col()
                 .child(dynamic(move || grid(state.clone())))
-                .child(
-                    text(l10n::tr("高亮 = 基础层已绑定（悬停看动作）"))
-                        .mt(px(9.8))
-                        .text_size(px(9.8))
-                        .text_color(widgets::secondary()),
-                )
+                .child(dynamic(move || hint_line(hint_state.clone())))
                 .into_element(),
         ),
     )
+}
+
+/// 底部说明行：没悬停时是图例；悬停到某个键时换成「键 → 动作」/「键 → 未绑定」。
+fn hint_line(state: Signal<KmState>) -> AnyElement {
+    crate::locale::signal().get();
+    let s = state.get();
+    let hovered = hover_key().get();
+    let (label, active) = match hovered {
+        Some(key) => {
+            let text = lookup(&s.bound, key)
+                .map(keymap::describe_action)
+                .unwrap_or_else(|| l10n::translate("未绑定"));
+            (format!("{key} → {text}"), true)
+        }
+        None => (l10n::translate("高亮 = 基础层已绑定（悬停看动作）"), false),
+    };
+    text(label)
+        .mt(px(12.0))
+        .text_size(px(if active { 12.5 } else { 11.5 }))
+        .line_height(px(16.0))
+        .text_color(move || {
+            if active {
+                widgets::strong()()
+            } else {
+                widgets::secondary()()
+            }
+        })
+        .into_element()
 }
 
 /// 网格：没加载完「加载中…」，拉取失败红色横幅，否则 5 行格子。整块随状态重画。
@@ -215,7 +254,7 @@ fn grid(state: Signal<KmState>) -> AnyElement {
     }
     view()
         .flex_col()
-        .gap(px(5.0))
+        .gap(px(6.0))
         .children(ROWS.iter().map(|row| keyboard_row(row, &s.bound)))
         .into_element()
 }
@@ -223,7 +262,7 @@ fn grid(state: Signal<KmState>) -> AnyElement {
 fn keyboard_row(row: &[Key], bound: &HashMap<String, Value>) -> AnyElement {
     view()
         .flex_row()
-        .gap(px(5.0))
+        .gap(px(6.0))
         .children(row.iter().map(|key| cell(key, bound)))
         .into_element()
 }
@@ -233,6 +272,9 @@ fn cell(key: &Key, bound: &HashMap<String, Value>) -> AnyElement {
     // tooltip 的闭包要 'static：把动作克隆出来
     let hit = lookup(bound, key.name).cloned();
     let is_bound = hit.is_some();
+    let key_name = key.name;
+    let entered = hover_key();
+    let left = hover_key();
     let view = view()
         .items_center()
         .justify_center()
@@ -240,26 +282,35 @@ fn cell(key: &Key, bound: &HashMap<String, Value>) -> AnyElement {
         .basis(px(0.0))
         .min_w(px(0.0))
         .px(px(4.0))
-        .py(px(7.0))
-        .rounded(px(6.0))
+        .py(px(8.0))
+        .rounded(px(7.0))
         .border_1()
         .border_color(move || {
             if is_bound {
-                theme().primary
+                theme().primary.opacity(0.75)
             } else {
                 widgets::border_light()()
             }
         })
         .bg(move || {
             if is_bound {
-                theme().primary.opacity(0.18)
+                theme().primary.opacity(0.14)
             } else {
                 theme().card
             }
         })
+        .on_mouse_enter(move |_: &MouseEvent| entered.set(Some(key_name)))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            left.update(|hover| {
+                if *hover == Some(key_name) {
+                    *hover = None;
+                }
+            })
+        })
         .child(
             text(key.name)
-                .text_size(px(9.8))
+                .text_size(px(10.5))
+                .line_height(px(14.0))
                 .number_of_lines(1)
                 .text_color(move || {
                     if is_bound {
@@ -278,21 +329,19 @@ fn cell(key: &Key, bound: &HashMap<String, Value>) -> AnyElement {
 /// tooltip 的内容：核心只负责定位 / 延时，样子由我们画（popover 底色、1px 边框、小圆角、0.75rem 字）。
 fn tooltip(label: impl Fn() -> String + 'static) -> AnyElement {
     view()
-        .px(px(7.0))
-        .py(px(3.5))
-        .rounded(px(4.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
         .bg(move || theme().popover)
         .border_1()
         .border_color(move || theme().border)
-        .shadow([BoxShadow {
-            color: rgba(0x00000040).into(),
-            offset_x: px(0.0),
-            offset_y: px(2.0),
-            blur: px(8.0),
-            spread: px(0.0),
-            inset: false,
-        }])
-        .child(text(label).text_size(px(10.5)).text_color(move || theme().popover_foreground))
+        .shadow(widgets::soft_shadow())
+        .child(
+            text(label)
+                .text_size(px(11.5))
+                .line_height(px(16.0))
+                .text_color(move || theme().popover_foreground),
+        )
         .into_element()
 }
 
@@ -402,6 +451,8 @@ mod tests {
         drop(tx);
         let mut config = nsh_engine::EngineConfig::new(nsh_platform_windows::Root::of::<InjectedKeyboardMap>());
         config.viewport = size(px(900.0), px(560.0));
+        // hover 需要鼠标：默认 headless 是手机（没有鼠标）；web 端有鼠标，且根视图直接上屏
+        config.environment.os = nsh_core::platform::Os::Web;
         nsh_testing::Headless::start(config).expect("headless 启动")
     }
 
@@ -417,9 +468,14 @@ mod tests {
         let mut app = mount(KmState { loaded: true, bound, error: None });
         app.wait_for("键盘图（基础层）").expect("标题");
         app.wait_for("高亮 = 基础层已绑定（悬停看动作）").expect("说明");
+        // 悬停：底部说明行立即换成「键 → 动作」，不依赖 NSH 的 tooltip 浮层
+        app.hover("text:a").expect("悬停到已绑定键 a");
+        app.wait_for("a → 发送按键 ctrl-a").expect("悬停动作说明");
+        app.hover("text:z").expect("悬停到未绑定键 z");
+        app.wait_for("z → 未绑定").expect("未绑定说明");
         let texts = app.screen().texts();
         let joined = texts.join(" | ");
-        for key in ["`", "backspace", "tab", "\\", "capslock", "'", "enter", "shift", "space", "ctrl", "win", "alt", "×"] {
+        for key in ["`", "backspace", "tab", "\\", "capslock", "'", "enter", "shift", "space", "ctrl", "win", "alt"] {
             assert!(joined.contains(key), "缺 {key:?}: {joined}");
         }
         assert_eq!(texts.iter().filter(|t| **t == "shift").count(), 2, "两个 shift: {joined}");

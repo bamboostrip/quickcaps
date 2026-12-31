@@ -611,3 +611,57 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
   → own dir → sibling `target\{release,debug}` → `%LOCALAPPDATA%\Programs\QuickCaps`.
 - Headless `run_for` advances frame by frame but the first poll of a freshly spawned task may happen at the end
   of the first `run_for`; assert only outside the uncertain window (see `idle_tests`).
+
+## 21. UI redesign + review fixes (2026-12-31): what we learned
+
+1. **`view()` defaults to a column.** The legacy-ported code often wrote `view().h(26).items_center()`
+   expecting a row. That centers horizontally only, so text and segment labels stuck to the top. Every fixed-height
+   control now spells out `.flex_row().items_center()` (or `.justify_center()` in a column) and text carries an
+   explicit `line_height`. The empty-circle / chevron / close icons were `● ▾ × ✓ ›` characters before; they are now
+   inline SVG with `stroke='currentColor'`, tinted by `.text_color()` (works on the native canvas path as well as
+   the text), and they centre cleanly because the icon box has an exact size.
+2. **AdaptiveColor follows NSH's appearance, but the saved preference has to be applied globally.** Only
+   `preferences::store::follow` used to call `theme::apply`; launching the UI with `--window=cheat-sheet` (or any
+   non-Preferences window) left it in the startup `CK_THEME` appearance forever. The root `App` now fetches
+   `/qxe/user-settings` once before opening the first window and applies `general.theme`; if the engine is not up yet
+   it retries in a root-owned task. The startup window is opened after that first attempt so its first frame is right.
+3. **A global signal notifies on every write.** `PrefsState` is a `global` (`SignalEquals::Never`): its once-per-second
+   `tick` update re-ran the old `effect` draft sync and reset number fields / toggles while the user was typing.
+   The fix is `let saved = computed(...); let draft = linked_signal(move || saved.get()...);` — the memo only notifies
+   when the saved value really changes. The same `computed + linked_signal` pattern replaced the effect-written drafts
+   in `settings::number_field` / `text_field_with`. Regression: `advanced::headless::editing_a_number_survives_the_per_second_state_tick`.
+4. **Timers belong to their task's owner.** `toast::show` used to `spawn(timer(...).await; hide("toast"))` from a button
+   handler, so closing the preferences window (or switching tabs) within the toast duration killed the hide timer and
+   left the overlay on screen. Toast hide requests now go through a channel to a root-owned loop, the same pattern as
+   idle quitting. The idle loop also re-reads pending requests after waking, so an earlier hide can no longer make the
+   process quit immediately after the last window closes.
+5. **Subscribe before the initial fetch.** Every `follow` that did `fetch().await; let mut rx = subscribe()` could drop
+   events arriving in between (which-key, HUD, cheat sheet, clipboard, command pad, edit keymap, app info, keyboard map).
+   They now subscribe first, then fetch. Scheme / App Rules tabs additionally retry every 2 s while `error` is set, so
+   the offline banner's "start engine" path recovers without switching tabs.
+6. **Toast position fallback.** `WindowPosition` only has `At / Center / ParentCenter` (the `BottomRight` name belongs to
+   `ResizeEdge`). The UI fallback toast now computes the primary work area with Win32 `SPI_GETWORKAREA` +
+   `GetDpiForSystem` (logical points) and uses `WindowPosition::At` with a 16pt margin. Native engine toasts are
+   unaffected.
+7. **Don't translate twice.** `settings::alert` / `toast` translate their input; callers that pass `tr_format(...)` or
+   engine error strings should use `alert_raw` / `toast_raw` instead (the substring table would run over dynamic values,
+   including paths or names). Alert dialog titles now go through `l10n::translate("快键 QuickCaps")`.
+8. **Fonts.** The body stack is now `Segoe UI, Microsoft YaHei UI, sans-serif`, the mono stack starts with
+   `Cascadia Mono`; `capslox` / Source Code Pro remain embedded and registered as fallbacks. The Windows backend picks
+   the first installed family from a comma stack and falls back per glyph, so CJK in Segoe UI resolves to YaHei.
+9. **Testing the draft reset.** Headless `type_text` appends at the caret, so typing `"0"` at the end of `1200` gives
+   `12000`; `Clock::manual(now).with_frames()` + `run_for` advances the simulated state tick deterministically.
+10. **Mini windows draw only the inner title bar.** The cheat sheet / clipboard / keyboard map / edit keymap / About
+    windows used to show both the system title bar and the card's own header + close button. They now set
+    `WindowFrameStyle::None` + `transparent: true` + `TitleBarOptions { style: Hidden, controls: App }` and
+    `resizable: false`; the card's header has `.window_drag(true)` so dragging the header moves the window while
+    buttons with press handlers still receive clicks. The inner close button hides the window (the window is not
+    destroyed); Alt+F4 / taskbar close still closes it normally. `preferences` / `apps` / `ipc-debug` keep the
+    system title bar because their pages have no second close button.
+11. **Clip the window itself to rounded corners.** Even with `transparent: true`, some rendering/fallback situations
+    can leave the window's rectangular background visible in the corner square. The mini windows now also set a
+    Win32 window region (`CreateRoundRectRgn` + `SetWindowRgn`, radius 12pt — slightly smaller than the card's 14pt
+    so the card border and its antialiasing stay inside) via `windows::apply_round_region`. The native HWND is
+    found with `EnumWindows` by current PID + localized window title; since the HWND may appear slightly after
+    `show()`, a short background retry loop applies it. The region is re-applied on display change; the cache keyed by
+    window title avoids repeated calls while dragging.

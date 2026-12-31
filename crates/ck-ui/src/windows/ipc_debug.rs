@@ -587,7 +587,7 @@ pub fn copy_json(state: Signal<IpcDebugState>) {
     let text = rows_json(&merged(state));
     spawn(async move {
         match set_clipboard_text(text).await {
-            ClipboardWrite::Failed => settings::toast(&l10n::tr_format("复制失败: {}", &["clipboard refused"])),
+            ClipboardWrite::Failed => settings::toast_raw(&l10n::tr_format("复制失败: {}", &["clipboard refused"])),
             _ => settings::toast("流水已复制"),
         }
     });
@@ -597,7 +597,7 @@ pub fn copy_json(state: Signal<IpcDebugState>) {
 pub fn format_body(state: Signal<IpcDebugState>) {
     match format_json(&state.with(|s| s.body.clone())) {
         Ok(v) => state.update(|s| s.body = pretty(&v)),
-        Err(e) => settings::toast(&l10n::tr_format("JSON 不合法: {}", &[&e])),
+        Err(e) => settings::toast_raw(&l10n::tr_format("JSON 不合法: {}", &[&e])),
     }
 }
 
@@ -931,14 +931,15 @@ fn row_frame(
         .child(
             view()
                 .w(px(46.0))
+                .flex_row()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.0))
-                .px(px(3.5))
-                .py(px(1.0))
+                .rounded(px(6.0))
+                .px(px(4.0))
+                .py(px(2.0))
                 .border_1()
                 .border_color(move || color.clone())
-                .child(text(src.to_owned()).text_size(px(9.5)).text_color(move || color.clone()))
+                .child(text(src.to_owned()).text_size(px(10.0)).line_height(px(12.0)).text_color(move || color.clone()))
                 .flex_shrink_0(),
         )
         .child(
@@ -1076,13 +1077,13 @@ fn pre_box(content: impl Fn() -> String + 'static) -> AnyElement {
     view()
         .w_full()
         .max_h(px(220.0))
-        .rounded(px(4.0))
+        .rounded(px(10.0))
         .border_1()
         .border_color(widgets::border())
         .bg(widgets::code_background())
-        .px(px(8.4))
-        .py(px(7.0))
-        .child(scroll().flex_col().child(widgets::mono(content).text_size(px(10.1)).line_height(px(15.1)).text_color(widgets::strong())))
+        .px(px(12.0))
+        .py(px(9.0))
+        .child(scroll().flex_col().child(widgets::mono(content).text_size(px(11.5)).line_height(px(17.0)).text_color(widgets::strong())))
         .into_element()
 }
 

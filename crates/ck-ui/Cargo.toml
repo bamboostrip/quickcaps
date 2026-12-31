@@ -31,6 +31,10 @@ once_cell.workspace = true
 chrono.workspace = true
 parking_lot.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# 仅用于把回落的 toast 放到工作区右下角（NSH 公开 API 没有显示器工作区查询）。
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 # 无 QuickJS 的 headless 驱动（nsh-testing 默认 feature 只有 live/ureq，这里连网络也不要）
 nsh-testing = { version = "=0.12.0", default-features = false }

@@ -197,6 +197,20 @@ fn copy_selection_to_slot(ctx: &Arc<Ctx>, slot: &str, cut: bool) -> Result<(), S
     }
 }
 
+/// 按住类绑定（tap_hold / long_press / complex 的 hold 分支）触发的动作：
+/// 四个快捷面板的 show 动作在这些绑定里是「按住显示」（松开别名键由 hook 收起），
+/// 不能走普通按键的 toggle，否则已打开时会反而收起。其余动作同 [`execute`]。
+pub fn execute_hold(ctx: &Arc<Ctx>, action: &Action) -> Result<(), String> {
+    match action {
+        Action::ShowCheatSheet => ctx.show_window("cheat-sheet"),
+        Action::ShowKeyboardMap => ctx.show_window("keyboard-map"),
+        Action::ShowCommandPad => ctx.show_window("command-pad"),
+        Action::ExtraClipboardPaste | Action::ExtraClipboardPastePlainText => ctx.show_window("clipboard"),
+        _ => return execute(ctx, action),
+    }
+    Ok(())
+}
+
 /// 主入口
 pub fn execute(ctx: &Arc<Ctx>, action: &Action) -> Result<(), String> {
     use Action::*;
@@ -205,11 +219,11 @@ pub fn execute(ctx: &Arc<Ctx>, action: &Action) -> Result<(), String> {
 
         // ── 界面 ──────────────────────────────────────
         ShowPreferences => ctx.show_window("preferences"),
-        ShowCheatSheet => ctx.show_window("cheat-sheet"),
+        ShowCheatSheet => ctx.toggle_window("cheat-sheet"),
         EditKeymap => ctx.show_window("edit-keymap"),
         ShowAppInfo => ctx.show_window("app-info"),
-        ShowKeyboardMap => ctx.show_window("keyboard-map"),
-        ShowCommandPad => ctx.show_window("command-pad"),
+        ShowKeyboardMap => ctx.toggle_window("keyboard-map"),
+        ShowCommandPad => ctx.toggle_window("command-pad"),
         ToggleCapsLock => tap(0x14),
 
         // ── 输入 ──────────────────────────────────────
@@ -515,8 +529,8 @@ pub fn execute(ctx: &Arc<Ctx>, action: &Action) -> Result<(), String> {
         }
         ExtraClipboardCopy => combo(&[VK_CTRL], 0x43),
         ExtraClipboardCut => combo(&[VK_CTRL], 0x58),
-        ExtraClipboardPaste => ctx.show_window("clipboard"),
-        ExtraClipboardPastePlainText => ctx.show_window("clipboard"),
+        ExtraClipboardPaste => ctx.toggle_window("clipboard"),
+        ExtraClipboardPastePlainText => ctx.toggle_window("clipboard"),
     }
     Ok(())
 }

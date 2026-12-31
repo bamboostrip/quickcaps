@@ -15,10 +15,9 @@ use crate::state::{Ctx, HookState, Pending};
 use crate::win;
 use crate::MAGIC_EXTRA;
 
-/// 「engine timeout polling and hook recovery」两档超时：
-/// 钩子处理锁最多 2s；CapsLock 按住超过 5s 视为状态丢失。
+/// 钩子处理锁最多 2s。别名修饰键（CapsLock 等）的按住**没有最长时限**：
+/// 只要没收到它的抬起就一直是修饰键，不能按时间强制复位（否则长按后 cx-s 会退回成普通 s）。
 const KEYBOARD_LOCK_TIMEOUT_MS: u64 = 2000;
-const CAPS_HOLD_TIMEOUT_MS: u64 = 5000;
 
 static HOOK_CTX: OnceLock<Arc<Ctx>> = OnceLock::new();
 static HOOK_HANDLE: Mutex<isize> = Mutex::new(0);
@@ -29,20 +28,52 @@ static HOOK_THREAD_ID: Mutex<u32> = Mutex::new(0);
 struct QueuedAction {
     ctx: Arc<Ctx>,
     action: Action,
+    /// 由「按住」类绑定触发：面板 show 动作按「按住显示」处理，不 toggle。
+    hold: bool,
 }
 
 static ACTION_TX: Mutex<Option<Sender<QueuedAction>>> = Mutex::new(None);
 
 fn queue_action(ctx: &Arc<Ctx>, action: Action) {
+    note_cheat_sheet_origin(ctx, &action, false);
     // 先 clone 出 Sender 再发送，不在锁里做 IPC/剪贴板相关的事。
     let tx = ACTION_TX.lock().clone();
     match tx {
-        Some(tx) if tx.send(QueuedAction { ctx: ctx.clone(), action }).is_ok() => {
+        Some(tx) if tx.send(QueuedAction { ctx: ctx.clone(), action, hold: false }).is_ok() => {
             log::debug!("动作已入队");
         }
         Some(_) => log::error!("动作队列已关闭"),
         None => log::error!("动作队列未初始化，动作被丢弃"),
     }
+}
+
+/// 由「按住」类绑定（tap_hold / long_press / complex 的 hold 分支）触发动作。
+fn queue_action_hold(ctx: &Arc<Ctx>, action: Action) {
+    note_cheat_sheet_origin(ctx, &action, true);
+    let tx = ACTION_TX.lock().clone();
+    match tx {
+        Some(tx) if tx.send(QueuedAction { ctx: ctx.clone(), action, hold: true }).is_ok() => {}
+        Some(_) => log::error!("动作队列已关闭"),
+        None => log::error!("动作队列未初始化，动作被丢弃"),
+    }
+}
+
+/// 记下速查表这次是怎么打开的：按住类绑定 → true；直接动作 / 轻按 → false。
+/// 松开别名修饰键时只有 true 才会自动收起（见 [`should_hide_cheat_sheet`]）。
+fn note_cheat_sheet_origin(ctx: &Arc<Ctx>, action: &Action, hold: bool) {
+    let mut st = ctx.hook_state.lock();
+    set_cheat_sheet_origin(&mut st, action, hold);
+}
+
+fn set_cheat_sheet_origin(st: &mut HookState, action: &Action, hold: bool) {
+    if matches!(action, Action::ShowCheatSheet) {
+        st.cheat_sheet_hold = hold;
+    }
+}
+
+/// 松开别名修饰键时是否自动收起速查表：只收起「按住」打开的，且用户开了随 CapsLock 收起、没开常驻。
+fn should_hide_cheat_sheet(opened_by_hold: bool, close_on_caps_up: bool, pinned: bool) -> bool {
+    opened_by_hold && close_on_caps_up && !pinned
 }
 
 fn now_ms() -> u64 {
@@ -60,6 +91,7 @@ fn clear_hook_runtime(st: &mut HookState, now: u64) {
     st.pending.clear();
     st.seq.clear();
     st.which_key = false;
+    st.cheat_sheet_hold = false;
     st.swallowed.clear();
     let _ = now;
 }
@@ -70,6 +102,12 @@ fn force_unlock(st: &mut HookState, now: u64) {
     // 兜底：把可能因为异常路径没抬起来的合成修饰键全部释放
     win::release_all_modifiers();
     clear_hook_runtime(st, now);
+}
+
+/// 键盘锁（处理中置位）是否超时。别名修饰键的按住不在此列：
+/// 没有时长上限，只等真实 key-up；锁屏/恢复/钩子重挂走各自的状态清理路径。
+fn lock_timed_out(kb_locked: bool, elapsed_ms: u64) -> bool {
+    kb_locked && elapsed_ms > KEYBOARD_LOCK_TIMEOUT_MS
 }
 
 fn current_mods() -> u8 {
@@ -129,7 +167,11 @@ pub fn spawn(ctx: Arc<Ctx>) {
                         let id = item.action.id().to_string();
                         log::debug!("worker 收到动作: {id}");
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            crate::dispatch::execute(&item.ctx, &item.action)
+                            if item.hold {
+                                crate::dispatch::execute_hold(&item.ctx, &item.action)
+                            } else {
+                                crate::dispatch::execute(&item.ctx, &item.action)
+                            }
                         }));
                         match result {
                             Ok(Ok(())) => log::debug!("动作已执行: {id}"),
@@ -196,15 +238,11 @@ pub fn spawn(ctx: Arc<Ctx>) {
 pub fn tick(ctx: &Arc<Ctx>) {
     let now = now_ms();
 
-    // engine timeout polling：锁超时或 CapsLock 长按超时都强制复位
+    // engine timeout polling：只处理钩子回调卡住的锁超时；别名键长按绝不按时间复位。
     let mut forced_unlock = false;
     {
         let mut st = ctx.hook_state.lock();
-        let kb_timeout = st.kb_locked
-            && now.saturating_sub(st.kb_locked_at) > KEYBOARD_LOCK_TIMEOUT_MS;
-        let caps_timeout = st.caps_down
-            && now.saturating_sub(st.caps_down_at) > CAPS_HOLD_TIMEOUT_MS;
-        if kb_timeout || caps_timeout {
+        if lock_timed_out(st.kb_locked, now.saturating_sub(st.kb_locked_at)) {
             force_unlock(&mut st, now);
             forced_unlock = true;
         }
@@ -269,7 +307,8 @@ pub fn tick(ctx: &Arc<Ctx>) {
         win::send_vk(vk, true);
     }
     for a in fire {
-        queue_action(ctx, a);
+        // tick 里触发的都是 tap_hold / long_press / complex 的「按住」分支。
+        queue_action_hold(ctx, a);
     }
 
     // 序列超时
@@ -334,7 +373,7 @@ unsafe extern "system" fn hook_proc(code: i32, w: usize, l: isize) -> isize {
         if ctx.config().alias_for_vk(vk).is_some() {
             let mut st = ctx.hook_state.lock();
             st.caps_down = down;
-            // 必须刷新按下时刻，否则 tick() 会把它当成 5s 长按超时强制解锁
+            // 记录/刷新按下时刻（松开时按住的时长用于判定轻按）
             st.caps_down_at = if down { now_ms() } else { 0 };
             st.alias_vk = if down { vk } else { 0 };
             st.kb_locked = false;
@@ -413,19 +452,22 @@ fn handle(ctx: &Arc<Ctx>, vk: u16, down: bool) -> bool {
             st.caps_down_at = now_ms();
             st.caps_used = false;
             st.alias_vk = vk;
+            st.cheat_sheet_hold = false;
             drop(st);
             ctx.emit(routes::EVT_KEYSTROKE, json!({ "caps": true, "phase": "down", "alias": cm.alias }));
             return true;
         }
-        let (used, held) = {
+        let (used, held, opened_by_hold) = {
             let mut st = ctx.hook_state.lock();
             let used = st.caps_used;
             let held = now_ms().saturating_sub(st.caps_down_at);
+            let opened_by_hold = st.cheat_sheet_hold;
             st.caps_down = false;
             st.caps_used = false;
             st.alias_vk = 0;
+            st.cheat_sheet_hold = false;
             // 注意：不清空 seq —— 嵌套序列是「cx-m 松开 caps 再按 j」
-            (used, held)
+            (used, held, opened_by_hold)
         };
         if !used && held < tap_ms as u64 {
             log::info!("别名修饰键 {} 轻按（held={held}ms）", cm.alias);
@@ -436,7 +478,7 @@ fn handle(ctx: &Arc<Ctx>, vk: u16, down: bool) -> bool {
         ctx.emit(routes::EVT_KEYSTROKE, json!({ "caps": true, "phase": "up", "alias": cm.alias }));
         {
             let cs = &ctx.settings.read().cheat_sheet;
-            if cs.is_close_on_caps_up && !cs.is_window_pined {
+            if should_hide_cheat_sheet(opened_by_hold, cs.is_close_on_caps_up, cs.is_window_pined) {
                 ctx.window_action("cheat-sheet", "hide");
             }
         }
@@ -700,5 +742,46 @@ pub fn stop() {
         unsafe {
             win::UnhookWindowsHookEx(h);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        lock_timed_out, set_cheat_sheet_origin, should_hide_cheat_sheet, KEYBOARD_LOCK_TIMEOUT_MS,
+    };
+    use crate::state::HookState;
+    use ck_core::action::Action;
+
+    #[test]
+    fn only_hold_opened_cheat_sheet_closes_with_caps() {
+        // 直接动作（cx-f1 = show_cheat_sheet）或轻按打开：松开 CapsLock 不收起
+        assert!(!should_hide_cheat_sheet(false, true, false));
+        // 按住类绑定（tap_hold/long_press/complex 的 hold）打开：按用户设置收起
+        assert!(should_hide_cheat_sheet(true, true, false));
+        // 用户关了「随 CapsLock 收起」或开了「常驻」：都不收起
+        assert!(!should_hide_cheat_sheet(true, false, false));
+        assert!(!should_hide_cheat_sheet(true, true, true));
+    }
+
+    #[test]
+    fn only_show_cheat_sheet_records_its_origin() {
+        let mut st = HookState::default();
+        set_cheat_sheet_origin(&mut st, &Action::ShowCheatSheet, true);
+        assert!(st.cheat_sheet_hold, "按住类绑定打开 → true");
+        set_cheat_sheet_origin(&mut st, &Action::ShowCheatSheet, false);
+        assert!(!st.cheat_sheet_hold, "直接动作 / 轻按打开 → false");
+        set_cheat_sheet_origin(&mut st, &Action::ShowCheatSheet, true);
+        set_cheat_sheet_origin(&mut st, &Action::Noop, false);
+        assert!(st.cheat_sheet_hold, "别的动作不改速查表的来源标记");
+    }
+
+    #[test]
+    fn only_the_hook_processing_lock_is_time_limited() {
+        // 别名键按住多久都不触发时间复位（没有 CAPS_HOLD_TIMEOUT 了）：只有回调锁超时才强制解锁。
+        assert!(!lock_timed_out(false, 0));
+        assert!(!lock_timed_out(false, 60_000));
+        assert!(!lock_timed_out(true, KEYBOARD_LOCK_TIMEOUT_MS));
+        assert!(lock_timed_out(true, KEYBOARD_LOCK_TIMEOUT_MS + 1));
     }
 }

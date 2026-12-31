@@ -361,11 +361,13 @@ fn keep_launch_theme() -> bool {
 
 /// 窗口生命周期内的任务：加载 → 订阅事件 → 每秒一拍。
 pub async fn follow(state: Signal<PrefsState>) {
-    let _ = load_all(state.clone()).await;
     let Some(handle) = ipc::handle() else {
+        let _ = load_all(state).await;
         return;
     };
+    // 先订阅再拉取，避免拉取与订阅之间到达的配置重载 / 设置变更事件被丢掉。
     let mut events = handle.subscribe();
+    let _ = load_all(state.clone()).await;
     loop {
         let event = tokio::select! {
             received = events.recv() => match received {

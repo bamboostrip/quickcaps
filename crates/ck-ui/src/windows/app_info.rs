@@ -80,11 +80,13 @@ pub async fn fetch(state: Signal<InfoState>) {
 
 /// 跟进引擎：拉一次 → 引擎再次 show 本窗口时重拉（版本 / 简介可能随引擎重启变化）。
 async fn follow(state: Signal<InfoState>) {
-    fetch(state.clone()).await;
     let Some(handle) = ipc::handle() else {
+        fetch(state).await;
         return;
     };
+    // 先订阅再拉取，避免拉取与订阅之间到达的 show 事件被丢掉。
     let mut events = handle.subscribe();
+    fetch(state.clone()).await;
     loop {
         match events.recv().await {
             Ok(v) if super::cheat_sheet::is_show_event_for(&v, "app-info") => fetch(state.clone()).await,
@@ -147,21 +149,39 @@ pub fn content(state: Signal<InfoState>) -> AnyElement {
                 .pt(px(2.8))
                 .pb(px(11.2))
                 .child(widgets::brand_row(name, version))
-                .child(text(note).text_size(px(10.5)).text_color(widgets::secondary()))
+                .child(
+                    text(note)
+                        .text_size(px(12.5))
+                        .line_height(px(18.0))
+                        .pt(px(10.0))
+                        .text_color(widgets::secondary()),
+                )
                 .child(
                     view()
                         .flex_col()
-                        .mt(px(8.4))
-                        .child(widgets::mono(line("引擎", |s| &s.engine)).text_size(px(10.5)).text_color(widgets::foreground()))
+                        .gap(px(4.0))
+                        .mt(px(12.0))
+                        .child(
+                            widgets::mono(line("引擎", |s| &s.engine))
+                                .text_size(px(12.0))
+                                .line_height(px(17.0))
+                                .text_color(widgets::foreground()),
+                        )
                         .child(
                             widgets::mono(move || {
                                 crate::locale::signal().get();
-                                format!("{} {UI_DESCRIPTION}", l10n::translate("界面"))
+                                l10n::translate(&format!("{} {UI_DESCRIPTION}", l10n::translate("界面")))
                             })
-                            .text_size(px(10.5))
+                            .text_size(px(12.0))
+                            .line_height(px(17.0))
                             .text_color(widgets::foreground()),
                         )
-                        .child(widgets::mono(line("IPC", |s| &s.ipc)).text_size(px(10.5)).text_color(widgets::foreground())),
+                        .child(
+                            widgets::mono(line("IPC", |s| &s.ipc))
+                                .text_size(px(12.0))
+                                .line_height(px(17.0))
+                                .text_color(widgets::foreground()),
+                        ),
                 )
                 .into_element(),
         ),
@@ -222,7 +242,7 @@ mod tests {
         app.wait_for("引擎 Rust + Win32").expect("引擎行");
         let texts = app.screen().texts().join(" | ");
         for expected in [
-            "关于", "×", "快", "快键 QuickCaps", "v1.0.0", "CapsLock 增强工具", "界面 NSH（Native Shell）纯 Rust", "IPC axum WebSocket",
+            "关于", "快", "快键 QuickCaps", "v1.0.0", "CapsLock 增强工具", "界面 NSH（Native Shell）纯 Rust", "IPC axum WebSocket",
         ] {
             assert!(texts.contains(expected), "缺 {expected:?}: {texts}");
         }

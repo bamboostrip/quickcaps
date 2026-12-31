@@ -20,10 +20,10 @@ quickcaps/
 │  └─ ck-ui/                  # UI → produces QuickCapsUI.exe (native NSH, pure Rust: no WebView2, no QuickJS)
 │      src/ipc.rs             #   WebSocket client (tokio thread) + the UI's request log
 │      src/windows/           #   One module per window (12) + preferences/ (General / Keymap / Schemes / Advanced / App Rules / About)
-│      theme.json             #   Design tokens (shadcn cssVars, light + dark, from the legacy palette)
+│      theme.json             #   Design tokens (shadcn cssVars, light + dark, macOS-style palette)
 │      nsh.json               #   NSH app manifest (id / icon / theme / root component / window capabilities)
 │      res/                   #   Version info + application manifest (embedded by build.rs via rc.exe)
-│      assets/fonts/          #   Embedded fonts: quickcaps-funkey (body), Source Code Pro (monospace)
+│      assets/fonts/          #   Embedded fallback fonts: quickcaps-funkey, Source Code Pro (system fonts are used now)
 └─ tools/                     # makeicons.js generates icons (zero-dependency PNG/ICO encoder); win32-dib.ps1 converts clipboard DIBs
 ```
 
@@ -169,23 +169,29 @@ On first run, the 78 default bindings from `quickcaps_1.0.windows.jsonc` are wri
 The UI is written in **NSH (Native Shell)** as pure Rust: no HTML / CSS / JS and no WebView2. All 12 windows are NSH components
 (`crates/ck-ui/src/windows/`) that the engine opens, closes, shows, and hides over WebSocket events (`/qxf/window/action`, `/qxf/locale`, …).
 
-- **Design tokens**: `crates/ck-ui/theme.json` (shadcn `cssVars` format); the light and dark palettes come from the legacy web UI:
+- **Design tokens**: `crates/ck-ui/theme.json` (shadcn `cssVars` format); light and dark palettes use a calm macOS / motty-like scheme:
 
   ```
-  theme   primary #0e72b4 · success #16833c · warning #947600 · danger #db002c · radius 6px
-          font-sans "capslox, Segoe UI, Microsoft YaHei UI, sans-serif" · font-mono "Source Code Pro, Cascadia Mono, Consolas, …"
-  light   background #ffffff · foreground #303030 · border #efefef · text-mute #707070 · code-background #f5f5f5
-  dark    background #111111 · foreground #e8e8e8 · border #424242 · text-mute #949494 · code-background #343434
+  theme   primary #007aff (dark #0a84ff) · radius 10px
+          font-sans "Segoe UI, Microsoft YaHei UI, sans-serif" · font-mono "Cascadia Mono, Consolas, Microsoft YaHei UI, monospace"
+  light   background #f5f5f7 · card #ffffff · foreground #1d1d1f · border #e5e5ea · sidebar #ececef · text-mute #86868b
+  dark    background #1c1c1e · card #2c2c2e · foreground #f5f5f7 · border #3a3a3c · sidebar #161618 · text-mute #8e8e93
   ```
 
-  Switching appearance at runtime goes through NSH's appearance API (`set_color_scheme`): the Theme setting
-  (light / dark / follow system) repaints the `AdaptiveColor` styles together with the title bar.
+  Visual language: a light gray window background with white rounded cards (14px, hairline border and soft shadow) and
+  8px controls; the sidebar has icons and a selected pill, switches are green capsules, segmented controls are white segments
+  on a gray track, and icons are inline SVG (`currentColor` follows the text color) rather than font characters. Runtime
+  appearance switching uses NSH's `set_color_scheme`; the root component also applies the saved theme at startup so windows
+  opened without the Preferences window still start in the right appearance.
 - **Window kinds** (NSH `WindowKind`): HUD / Toast / which-key are transparent, taskbar-less, non-activating, click-through `Overlay`s;
-  cheat sheet / clipboard history / keyboard map are `Panel`s shown without activating; the command pad is a frameless `Popup`
-  (Escape closes it, losing focus does not); About is a `Dialog`; preferences / edit keymap / app rules / IPC debug are `Normal`.
-- **Fonts**: the two legacy fonts are compiled into the exe and registered with NSH at startup (`register_font`): the body font
-  `quickcaps-funkey` (its internal family name is `capslox`; Latin and digits only, CJK and other glyphs come from Segoe UI /
-  Microsoft YaHei UI later in the stack) and the monospace Source Code Pro (variable font).
+  cheat sheet / clipboard history / keyboard map are `Panel`s focused after showing (search is immediately typeable, Escape hides them); cheat sheet / clipboard history /
+  keyboard map / edit keymap / About have no system title bar (transparent frameless windows with only the card's inner
+  header and close button; drag the header to move); the command pad is a frameless `Popup`
+  (Escape closes it, losing focus does not, transparent with rounded-corner window clipping); About is a `Dialog`; preferences / edit keymap / app rules / IPC debug are `Normal`.
+- **Fonts**: body text now uses the system UI font `Segoe UI` (with `Microsoft YaHei UI` for CJK) and monospace uses
+  `Cascadia Mono`; the two legacy embedded fonts (`quickcaps-funkey`, Source Code Pro) are still compiled and registered as
+  fallbacks. Fixed-height controls explicitly declare `flex_row` + `items_center` and text carries an explicit line height,
+  because NSH's default `view()` layout is a column (this is what previously made labels stick to the top of controls).
 - Developer notes (the NSH 0.12 API, pitfalls, and runtime-verified findings) live in [docs/NSH_API_NOTES.md](docs/NSH_API_NOTES.md).
 
 Window inventory (√ = migrated to NSH):

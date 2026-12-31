@@ -41,59 +41,79 @@ pub fn tab(state: Signal<PrefsState>) -> AnyElement {
         crate::theme::apply(next);
         spawn(async move {
             match store::set_settings(serde_json::json!({ "general": { "theme": next } })).await {
-                Ok(_) => settings::toast(&theme_label(next)),
+                Ok(_) => settings::toast_raw(&theme_label(next)),
                 Err(e) => log::warn!("保存主题失败: {e}"),
             }
         });
     };
-    settings::section(l10n::tr("关于"), 
-        view()
+    let tr = |source: &'static str| {
+        move || {
+            crate::locale::signal().get();
+            l10n::translate(source)
+        }
+    };
+    view()
         .flex_col()
+        .w_full()
+        .gap(px(22.0))
+        .child(settings::page_title(l10n::tr("关于")))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(12.6))
-                .pb(px(12.6))
+            settings::box_card()
                 .child(
                     view()
-                        .size(px(44.0))
-                        .rounded(px(12.0))
-                        .bg(move || theme().primary)
+                        .flex_row()
                         .items_center()
-                        .justify_center()
-                        .child(text("快").text_size(px(22.0)).font_weight(FontWeight::BOLD).text_color(move || theme().primary_foreground)),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex_col()
+                        .gap(px(14.0))
+                        .pb(px(14.0))
                         .child(
-                            text(move || format!("快键 QuickCaps v{}", version()))
-                                .text_size(px(14.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(crate::widgets::strong()),
+                            view()
+                                .size(px(44.0))
+                                .rounded(px(12.0))
+                                .bg(move || theme().primary)
+                                .flex_row()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    text("快")
+                                        .text_size(px(22.0))
+                                        .line_height(px(26.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(move || theme().primary_foreground),
+                                ),
                         )
                         .child(
-                            settings::help_text(l10n::tr("CapsLock 增强工具：别名修饰键、层、窗口槽位、剪贴板槽位、which-key 键序列、速查表、命令面板、多方案切换。")),
+                            view()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    text(move || format!("{} v{}", tr("快键 QuickCaps")(), version()))
+                                        .text_size(px(15.0))
+                                        .line_height(px(20.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(crate::widgets::strong()),
+                                )
+                                .child(
+                                    settings::help_text(l10n::tr("CapsLock 增强工具：别名修饰键、层、窗口槽位、剪贴板槽位、which-key 键序列、速查表、命令面板、多方案切换。")),
+                                ),
                         ),
-                ),
+                )
+                .child(settings::kv_table(
+                    76.0,
+                    vec![
+                        (l10n::tr("引擎").into_reactive(), tr("Rust + Win32 (WH_KEYBOARD_LL / SendInput)").into_reactive()),
+                        (l10n::tr("界面").into_reactive(), tr("NSH（Native Shell）纯 Rust").into_reactive()),
+                        (l10n::tr("IPC").into_reactive(), tr("axum WebSocket（origin + token）").into_reactive()),
+                        (l10n::tr("数据目录").into_reactive(), data_dir.into_reactive()),
+                    ],
+                ))
+                .child(settings::button_group(vec![
+                    settings::button(l10n::tr("打开速查表"), ButtonKind::Light, open_sheet),
+                    settings::button(l10n::tr("切换明/暗主题"), ButtonKind::Light, cycle_theme),
+                ])),
         )
-        .child(settings::kv_table(
-            63.0,
-            vec![
-                (l10n::tr("引擎").into_reactive(), "Rust + Win32 (WH_KEYBOARD_LL / SendInput)".into_reactive()),
-                (l10n::tr("界面").into_reactive(), "NSH（Native Shell）纯 Rust".into_reactive()),
-                (l10n::tr("IPC").into_reactive(), "axum WebSocket（origin + token）".into_reactive()),
-                (l10n::tr("数据目录").into_reactive(), data_dir.into_reactive()),
-            ],
-        ))
-        .child(settings::button_group(vec![
-            settings::button(l10n::tr("打开速查表"), ButtonKind::Light, open_sheet),
-            settings::button(l10n::tr("切换明/暗主题"), ButtonKind::Light, cycle_theme),
-        ])),
-    )
+        .into_element()
 }
 
 #[cfg(test)]
