@@ -29,7 +29,7 @@ quickcaps/
 
 ## 0. Download and Install
 
-- [GitHub Releases](https://github.com/bamboostrip/quickcaps/releases/latest) provides the Windows installer `QuickCaps-1.0.0-setup.exe` and `SHA256SUMS.txt`.
+- [GitHub Releases](https://github.com/bamboostrip/quickcaps/releases/latest) provides the Windows installer `QuickCaps-1.1.0-setup.exe` and `SHA256SUMS.txt`.
 - The installer is per-user under `%LOCALAPPDATA%\Programs\QuickCaps` and does not require administrator privileges. After launch, configuration lives in `%APPDATA%\QuickCaps\`.
 - Requirements: Windows 10 1809+ / Windows 11 x64 (what NSH needs); the UI is native, so no WebView2 Runtime is required.
 
@@ -49,7 +49,7 @@ cargo build --release
 
 > Requirements: Rust 1.97+ with the MSVC toolchain (the MSRV of NSH 0.12) and Windows 10 1809+ / Windows 11.
 > Node/pnpm and WebView2 are not required: the UI is native NSH pure Rust and `cargo build` compiles it straight into `QuickCapsUI.exe` (fonts included).
-> Unit tests: `cargo test --workspace` (currently 157 Rust `#[test]`s: ck-core 39 + ck-engine 23 + ck-ui 95, the UI layer driven headless by nsh_testing); see [tests/README.en.md](tests/README.en.md) for the full test inventory.
+> Unit tests: `cargo test --workspace` (currently 173 Rust `#[test]`s: ck-core 39 + ck-engine 26 + ck-ui 108, the UI layer driven headless by nsh_testing); see [tests/README.en.md](tests/README.en.md) for the full test inventory.
 > Building the installer also requires NSIS 3.x: put `makensis.exe` on `PATH` or point the `MAKENSIS` environment variable at it. The GitHub Actions Release workflow runs the tests, builds the installer, and publishes the release artifacts automatically.
 
 ## 2. Run
@@ -210,7 +210,7 @@ Window inventory (√ = migrated to NSH):
 
 ```powershell
 installer\build.ps1          # Release build → package schemes/instructions → makensis
-dist\QuickCaps-1.0.0-setup.exe # Artifact (about 5.2 MB)
+dist\QuickCaps-1.1.0-setup.exe # Artifact (about 5.2 MB)
 ```
 
 - Per-user installation to `%LOCALAPPDATA%\Programs\QuickCaps`; no UAC prompt

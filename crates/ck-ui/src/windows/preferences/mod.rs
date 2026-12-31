@@ -90,7 +90,7 @@ fn sidebar(state: Signal<store::PrefsState>) -> AnyElement {
 fn brand(state: Signal<store::PrefsState>) -> AnyElement {
     let version = move || {
         state.with(|s| {
-            let v = s.env["app_version"].as_str().unwrap_or("1.0.0");
+            let v = s.env["app_version"].as_str().unwrap_or(ck_core::APP_VERSION);
             format!("v{v}")
         })
     };

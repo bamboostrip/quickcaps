@@ -29,7 +29,7 @@ quickcaps/
 
 ## 0. 下载与安装
 
-- [GitHub Releases](https://github.com/bamboostrip/quickcaps/releases/latest) 提供 Windows 安装包 `QuickCaps-1.0.0-setup.exe` 和 `SHA256SUMS.txt`。
+- [GitHub Releases](https://github.com/bamboostrip/quickcaps/releases/latest) 提供 Windows 安装包 `QuickCaps-1.1.0-setup.exe` 和 `SHA256SUMS.txt`。
 - 安装包按用户安装到 `%LOCALAPPDATA%\Programs\QuickCaps`，无需管理员权限；运行后的配置位于 `%APPDATA%\QuickCaps\`。
 - 系统要求：Windows 10 1809+ / Windows 11 x64（NSH 的要求）；界面是原生程序，不需要 WebView2 Runtime。
 
@@ -49,7 +49,7 @@ cargo build --release
 
 > 依赖：Rust 1.97+（MSVC 工具链；NSH 0.12 的 MSRV）、Windows 10 1809+ / Windows 11。
 > 不需要 Node/pnpm，也不需要 WebView2：界面是 NSH 纯 Rust，`cargo build` 直接编译进 `QuickCapsUI.exe`（字体也内嵌）。
-> 单元测试：`cargo test --workspace`（当前 157 个 Rust `#[test]`：ck-core 39 + ck-engine 23 + ck-ui 95，其中界面层用 nsh_testing headless 驱动）；完整测试清单见 [tests/README.md](tests/README.md)。
+> 单元测试：`cargo test --workspace`（当前 173 个 Rust `#[test]`：ck-core 39 + ck-engine 26 + ck-ui 108，其中界面层用 nsh_testing headless 驱动）；完整测试清单见 [tests/README.md](tests/README.md)。
 > 安装包构建还需要 NSIS 3.x：`makensis.exe` 在 `PATH` 中，或通过 `MAKENSIS` 环境变量指定。GitHub Actions 的 Release 工作流会自动测试、构建并发布安装包。
 
 ## 2. 运行
@@ -206,7 +206,7 @@ cargo run -p ck-ui              # 界面（引擎已在跑的前提下；会自�
 
 ```powershell
 installer\build.ps1          # release 构建 → 打包 schemes/说明 → makensis
-dist\QuickCaps-1.0.0-setup.exe # 产物（约 5.2 MB）
+dist\QuickCaps-1.1.0-setup.exe # 产物（约 5.2 MB）
 ```
 
 - 按用户安装到 `%LOCALAPPDATA%\Programs\QuickCaps`，不弹 UAC

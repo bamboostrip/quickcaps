@@ -23,7 +23,7 @@ pwsh -NoProfile -File .\tests\03-recording.ps1
 
 | Script | Layer | Verification | Acceptance Basis |
 |---|---|---|---|
-| `01-unit.ps1` | Rust unit tests (157 tests: ck-core 39 + ck-engine 23 + ck-ui 95) | `cargo test --workspace`: configuration/keymap/action semantics + clipboard multi-format snapshot encoding/decoding, DIB/HDROP/HBITMAP conversion, format restorability checks, third-party rewrite detection, history snapshot deduplication and fallback, and more | Default template `quickcaps_1.0.windows.jsonc`, showcase template, and config/action error-code constants |
+| `01-unit.ps1` | Rust unit tests (173 tests: ck-core 39 + ck-engine 26 + ck-ui 108) | `cargo test --workspace`: configuration/keymap/action semantics + clipboard multi-format snapshot encoding/decoding, DIB/HDROP/HBITMAP conversion, format restorability checks, third-party rewrite detection, history snapshot deduplication and fallback, and more | Default template `quickcaps_1.0.windows.jsonc`, showcase template, and config/action error-code constants |
 | `02-core.ps1` | Runtime | CapsLock alias key, cx-c copying into clipboard history, cx-alt-1 window binding, pause/resume, and quit | The default 78 bindings and tray pause behavior |
 | `03-recording.ps1` | Runtime | Record Ctrl+Shift+A, record CapsLock+H → `cx-h`, write the recorded result to the config and hot-reload it so the key takes effect (the Edit Keymap window's buttons are covered by cargo tests) | `/qxe/keyset/recording-*` routes and the `/qxf/keyset/recording` event |
 | `04-clipboard-alt.ps1` | Runtime | CapsLock+Alt+C/V does not paste Alt, cx-alt-c/v targets slot 2, and the system clipboard retains its original value after pasting | `release/restore modifiers` chain + clipboard transaction restore |

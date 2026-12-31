@@ -69,6 +69,6 @@ try {
   Pop-Location
 }
 
-$out = Join-Path $outDir 'QuickCaps-1.0.0-setup.exe'
+$out = Join-Path $outDir 'QuickCaps-1.1.0-setup.exe'
 if (-not (Test-Path $out)) { throw '安装包没有生成' }
 Get-Item $out | Select-Object FullName, @{n = 'MB'; e = { [math]::Round($_.Length / 1MB, 2) } }, LastWriteTime | Format-List

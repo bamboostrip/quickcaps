@@ -23,7 +23,7 @@ pwsh -NoProfile -File .\tests\03-recording.ps1
 
 | 脚本 | 层 | 验证内容 | 验收依据 |
 |---|---|---|---|
-| `01-unit.ps1` | Rust 单测（157 项：ck-core 39 + ck-engine 23 + ck-ui 95） | `cargo test --workspace`：配置/键位/动作语义 + 剪贴板多格式快照编解码、DIB/HDROP/HBITMAP 转换、格式可还原性判定、第三方改写识别、历史快照去重与回退等 | 默认模板 `quickcaps_1.0.windows.jsonc`、showcase 模板、config/action 错误码常量 |
+| `01-unit.ps1` | Rust 单测（173 项：ck-core 39 + ck-engine 26 + ck-ui 108） | `cargo test --workspace`：配置/键位/动作语义 + 剪贴板多格式快照编解码、DIB/HDROP/HBITMAP 转换、格式可还原性判定、第三方改写识别、历史快照去重与回退等 | 默认模板 `quickcaps_1.0.windows.jsonc`、showcase 模板、config/action 错误码常量 |
 | `02-core.ps1` | 运行时 | CapsLock 别名键、cx-c 复制进剪贴板历史、cx-alt-1 窗口绑定、暂停/恢复、退出 | 默认 78 条绑定 + 托盘暂停行为 |
 | `03-recording.ps1` | 运行时 | 录制 Ctrl+Shift+A、录制 CapsLock+H → `cx-h`、录制结果写入配置并热重载后按键生效（编辑键位窗口的按钮接线由 cargo test 覆盖） | `/qxe/keyset/recording-*` 路由与 `/qxf/keyset/recording` 事件 |
 | `04-clipboard-alt.ps1` | 运行时 | CapsLock+Alt+C/V 后不粘 Alt，cx-alt-c/v 命中槽位 2，粘贴后系统剪贴板保持原值 | release/restore modifiers 链 + 剪贴板事务还原 |

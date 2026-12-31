@@ -13,7 +13,7 @@ SetCompressorDictSize 64
 !include "x64.nsh"
 
 !define APP_NAME        "QuickCaps"
-!define APP_VERSION     "1.0.0"
+!define APP_VERSION     "1.1.0"
 !define APP_PUBLISHER   "QuickCaps"
 !define APP_EXE         "QuickCaps.exe"
 !define APP_UI_EXE      "QuickCapsUI.exe"
@@ -30,7 +30,7 @@ RequestExecutionLevel user
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey /LANG=2052 "ProductName"     "${APP_NAME}"
 VIAddVersionKey /LANG=2052 "FileDescription" "快键 QuickCaps Setup"
 VIAddVersionKey /LANG=2052 "FileVersion"     "${APP_VERSION}"
