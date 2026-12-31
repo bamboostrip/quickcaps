@@ -10,16 +10,16 @@
 //! 端口 / token：先读环境变量 `SOCKET_PORT` / `SOCKET_TOKEN`（引擎拉起界面时注入），
 //! 没有就退回 `%APPDATA%\QuickCaps\socket.json`（引擎每次启动都重写，开发时对着已运行的引擎跑就用它）。
 //! 每次重连都重新解析，引擎重启换了端口也能接上。
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::locale::tr;
@@ -75,25 +75,124 @@ impl IpcHandle {
         self.connected.load(Ordering::Relaxed)
     }
 
-    /// 向引擎发一次 `/qxe`/`/qxb` 请求并等待回复（6 秒超时）。
+    /// 向引擎发一次 `/qxe`/`/qxb` 请求并等待回复（6 秒超时）；
+    /// 结束后记一条界面进程流水（[`request_log`]，调试页自己轮询的 [`QUIET_ROUTES`] 除外）。
     pub async fn request(&self, path: &str, data: Value) -> Result<Value, String> {
+        let at_ms = now_ms();
+        let started = Instant::now();
+        let (id, result) = self.send(path, data.clone()).await;
+        if !is_quiet(path) {
+            let ms = started.elapsed().as_millis() as u64;
+            record(RequestLog {
+                id,
+                at_ms,
+                path: path.to_owned(),
+                ok: result.is_ok(),
+                ms,
+                req: data,
+                res: result.clone(),
+            });
+        }
+        result
+    }
+
+    /// [`Self::request`] 的本体：组帧、投递、等回复（不记流水）。返回请求 id 与结果。
+    async fn send(&self, path: &str, data: Value) -> (u64, Result<Value, String>) {
         if !self.is_connected() {
-            return Err(tr("尚未连接到引擎（QuickCaps.exe 是否在运行？）"));
+            return (0, Err(tr("尚未连接到引擎（QuickCaps.exe 是否在运行？）")));
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
         let payload = json!({ "id": id, "path": path, "method": "POST", "data": data });
-        self.tx
-            .send(Outgoing { id, text: payload.to_string(), reply: tx })
-            .map_err(|_| tr("发送失败：连接已关闭"))?;
+        let sent = self.tx.send(Outgoing { id, text: payload.to_string(), reply: tx });
+        if let Err(_) = sent {
+            return (id, Err(tr("发送失败：连接已关闭")));
+        }
         // 通道被丢弃（连接断了 / 超时被清理）都按「引擎没有响应」处理
-        rx.await.unwrap_or_else(|_| Err(tr("引擎没有响应")))
+        (id, rx.await.unwrap_or_else(|_| Err(tr("引擎没有响应"))))
     }
 
     /// 订阅引擎推送的全部事件（含窗口 / 语言事件的原样 JSON）。
     pub fn subscribe(&self) -> broadcast::Receiver<Value> {
         self.events.subscribe()
     }
+}
+
+// ────────────── 界面进程的请求流水（IPC 调试窗口）──────────────
+// 旧版 web/app.js 的 invoke()：每次请求进一个 400 条的环形缓冲（IPC_LOG），调试页再和引擎的
+// /qxe/debug/ipc-log 合并显示。缓冲在任何线程都可写（tokio 线程 / 引擎线程都走 IpcHandle::request），
+// 读是快照；变化经 watch 通道通知引擎线程上的窗口重画。
+
+/// 环形缓冲上限（旧版 `IPC_LOG_MAX`）。
+pub const REQUEST_LOG_MAX: usize = 400;
+/// 调试页自己轮询的两个路由不进流水（旧版 `IPC_QUIET`），否则两秒一条会把日志刷满。
+pub const QUIET_ROUTES: &[&str] = &[
+    ck_core::ipc::routes::DEBUG_IPC_LOG,
+    ck_core::ipc::routes::DEBUG_SOCKET_SESSIONS,
+];
+
+/// 一次界面进程请求的流水（旧版 `IPC_LOG` 的 entry：`{id, at, path, ok, ms, req, res | err}`）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct RequestLog {
+    pub id: u64,
+    /// 发出时刻（Unix 毫秒）。
+    pub at_ms: u64,
+    pub path: String,
+    pub ok: bool,
+    /// 耗时（毫秒）。
+    pub ms: u64,
+    /// 请求体（`null` 表示没带）。
+    pub req: Value,
+    /// 成功时的回复数据 / 失败时的错误文案。
+    pub res: Result<Value, String>,
+}
+
+/// 这条路由要不要记进流水（调试页自己的轮询不记）。
+pub fn is_quiet(path: &str) -> bool {
+    QUIET_ROUTES.contains(&path)
+}
+
+/// 当前时刻（Unix 毫秒）。
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+static REQUEST_LOG: Mutex<VecDeque<RequestLog>> = Mutex::new(VecDeque::new());
+static REQUEST_LOG_SEQ: AtomicU64 = AtomicU64::new(0);
+static REQUEST_LOG_WATCH: once_cell::sync::OnceCell<watch::Sender<u64>> = once_cell::sync::OnceCell::new();
+
+fn request_log_watch() -> &'static watch::Sender<u64> {
+    REQUEST_LOG_WATCH.get_or_init(|| watch::channel(0).0)
+}
+
+/// 记一条流水：超出上限丢最旧的；通知订阅者（没人订阅也不算错）。
+pub fn record(entry: RequestLog) {
+    let mut log = REQUEST_LOG.lock();
+    log.push_back(entry);
+    while log.len() > REQUEST_LOG_MAX {
+        log.pop_front();
+    }
+    drop(log);
+    let _ = request_log_watch().send(REQUEST_LOG_SEQ.fetch_add(1, Ordering::Relaxed) + 1);
+}
+
+/// 流水快照（先发出的在前）。
+pub fn request_log() -> Vec<RequestLog> {
+    REQUEST_LOG.lock().iter().cloned().collect()
+}
+
+/// 「清空」：只清界面进程这一侧的流水（引擎那边另外调 `/qxe/debug/ipc-log/clear`）。
+pub fn clear_request_log() {
+    REQUEST_LOG.lock().clear();
+    let _ = request_log_watch().send(REQUEST_LOG_SEQ.fetch_add(1, Ordering::Relaxed) + 1);
+}
+
+/// 订阅流水变化（每次 [`record`] / [`clear_request_log`] 都会通知一次；初值立即可读）。
+pub fn subscribe_requests() -> watch::Receiver<u64> {
+    request_log_watch().subscribe()
 }
 
 static IPC: once_cell::sync::OnceCell<IpcHandle> = once_cell::sync::OnceCell::new();
@@ -477,5 +576,35 @@ mod tests {
         fail_timeouts(&pending);
         assert_eq!(block_on(rx).unwrap(), Err("请求超时".to_owned()));
         assert!(pending.lock().is_empty());
+    }
+
+    #[test]
+    fn request_log_is_a_bounded_ring_and_notifies() {
+        // 并行测试里 request_without_connection_fails_fast 也会记一条，所以只数自己记的那些
+        fn mine(log: &[RequestLog]) -> Vec<&RequestLog> {
+            log.iter().filter(|e| e.path == "/qxe/ring-test").collect()
+        }
+        let rx = subscribe_requests();
+        for i in 0..(REQUEST_LOG_MAX as u64 + 5) {
+            record(RequestLog {
+                id: i,
+                at_ms: i,
+                path: "/qxe/ring-test".into(),
+                ok: i % 2 == 0,
+                ms: 1,
+                req: Value::Null,
+                res: Ok(Value::Null),
+            });
+        }
+        let log = request_log();
+        assert_eq!(log.len(), REQUEST_LOG_MAX, "超出的丢最旧");
+        let mine = mine(&log);
+        assert!(mine.len() >= REQUEST_LOG_MAX - 1, "自己记的都在: {}", mine.len());
+        // 并行的那条流水可能挤掉自己一条：首 id 只能是 5 或 6
+        assert!((5..=6).contains(&mine.first().map(|e| e.id).unwrap_or(0)), "最旧的几条被挤出: {:?}", mine.first().map(|e| e.id));
+        assert_eq!(mine.last().map(|e| e.id), Some(REQUEST_LOG_MAX as u64 + 4));
+        assert!(rx.has_changed().unwrap(), "订阅者收到通知");
+        clear_request_log();
+        assert!(request_log().is_empty());
     }
 }

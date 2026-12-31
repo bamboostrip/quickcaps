@@ -301,6 +301,24 @@ pub fn kbd_chips(keys: &str) -> AnyElement {
         .into_element()
 }
 
+/// 命令面板的键帽（旧版 renderCommandPad）：只按空格切成段，每段**一整块**键帽（`cx-shift-f1` 不再拆键），
+/// 段间没有 `+`。不收缩、可换行。
+pub fn chord_chips(keys: &str) -> AnyElement {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(3.0))
+        .flex_shrink_0()
+        .children(chords(keys).into_iter().map(|chord| kbd(chord).into_element()))
+        .into_element()
+}
+
+/// [`chord_chips`] 的切分：只按空格分段，每段整块（`"cx-shift-f1 ctrl-b"` → `["cx-shift-f1", "ctrl-b"]`），空段丢弃。
+pub fn chords(keys: &str) -> Vec<String> {
+    keys.split(' ').filter(|c| !c.is_empty()).map(str::to_owned).collect()
+}
+
 /// `.cx-meta` 的一行：来源说明 / 序号（0.72rem、text-mute、不换行）。
 pub fn index_badge(content: impl IntoReactive<SharedString>) -> AnyElement {
     text(content)
@@ -330,7 +348,25 @@ pub fn search_box(
     on_change: impl Fn(&str) + 'static,
 ) -> AnyElement {
     let draft = signal(String::new());
-    let value = draft.clone();
+    search_box_with(
+        move || draft.get(),
+        placeholder,
+        auto_focus,
+        move |s: &str| {
+            draft.set(s.to_owned());
+            on_change(s);
+        },
+    )
+}
+
+/// [`search_box`] 的受控版：文本跟着 `value()` 走（外部重置关键字时输入框同步清空），
+/// 用户输入经 `on_change` 报给调用方落盘。外观同 `.input.is-small`。
+pub fn search_box_with(
+    value: impl Fn() -> String + 'static,
+    placeholder: impl Fn() -> String + 'static,
+    auto_focus: bool,
+    on_change: impl Fn(&str) + 'static,
+) -> AnyElement {
     view()
         .w_full()
         .h(px(28.0))
@@ -341,17 +377,14 @@ pub fn search_box(
         .px(px(9.8))
         .child(
             nsh_base::input()
-                .value(move || value.get())
+                .value(move || value())
                 .placeholder(move || placeholder())
                 .placeholder_color(move || resolve_color(mute()()))
                 .text_size(px(11.5))
                 .text_color(foreground())
                 .caret_color(move || resolve_color(theme().foreground))
                 .auto_focus(auto_focus)
-                .on_change(move |s: &str| {
-                    draft.set(s.to_owned());
-                    on_change(s);
-                })
+                .on_change(on_change)
                 .flex_1()
                 .h(px(26.0)),
         )

@@ -17,7 +17,6 @@
 //! - preferences / edit-keymap / apps / ipc-debug → `Normal`。
 //!
 //! 本模块只能在引擎线程（NSH 的 UI 线程）调用：`WindowRef` 和线程局部的表都不是 Send 的。
-mod stub;
 pub mod app_info;
 pub mod apps;
 pub mod cheat_sheet;
@@ -160,7 +159,7 @@ pub fn window_title(name: &str, locale: &str) -> &'static str {
     }
 }
 
-/// 每个窗口的内容组件（command-pad / edit-keymap / ipc-debug 在迁移完成前仍是 Phase 0 占位）。
+/// 每个窗口的内容组件。
 fn content(name: &'static str) -> fn() -> AnyElement {
     match name {
         "preferences" => || preferences::preferences().into_element(),

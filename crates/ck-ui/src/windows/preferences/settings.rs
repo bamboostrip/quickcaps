@@ -684,6 +684,19 @@ pub fn text_area(
     readonly: bool,
     on_change: impl Fn(&str) + 'static,
 ) -> AnyElement {
+    text_area_placeholder(value, min_h, max_h, readonly, "", on_change)
+}
+
+/// [`text_area`] 的带占位符版（IPC 调试窗的请求体框：空时提示「JSON 请求体，可留空」）。
+pub fn text_area_placeholder(
+    value: impl Fn() -> String + 'static,
+    min_h: f32,
+    max_h: f32,
+    readonly: bool,
+    placeholder: impl Into<SharedString>,
+    on_change: impl Fn(&str) + 'static,
+) -> AnyElement {
+    let placeholder: SharedString = placeholder.into();
     view()
         .w_full()
         .rounded(px(4.0))
@@ -699,6 +712,8 @@ pub fn text_area(
                 .readonly(readonly)
                 .spell_check(false)
                 .auto_correct(false)
+                .placeholder(placeholder.to_string())
+                .placeholder_color(move || color(widgets::mute()()))
                 .on_change(on_change)
                 .font_family(move || widgets::mono_family())
                 .text_size(px(11.2))
@@ -883,6 +898,108 @@ pub fn select_named(
                     }
                 }).collect();
             popup_list(&trigger, open.clone(), |card| card.w(px(260.0)).max_h(px(200.0)).overflow_hidden(), rows)
+        }))
+        .into_element()
+}
+
+/// 可输入也可下拉的框（旧版 `<input list=…>` + `<datalist>`，IPC 调试窗的路由框）：单行等宽文本框 + 「▾」按钮，
+/// 弹出列表（NSH `overlay`，同 [`select`]）只列**包含当前文本**的建议（大小写不敏感），可滚动；选一条即写入文本并关闭。
+/// `value()` 读当前文本（读取即订阅：回显最后一条时框跟着换），`on_change` 报用户输入 / 选中的新文本。
+/// `suggestions` 原样显示（路由名不翻译）。
+pub fn combo_field(
+    value: impl Fn() -> String + 'static,
+    placeholder: impl Into<SharedString>,
+    suggestions: &'static [&'static str],
+    width: f32,
+    on_change: impl Fn(&str) + 'static,
+) -> AnyElement {
+    let open = signal(false);
+    let trigger = element_ref();
+    let value: Rc<dyn Fn() -> String> = Rc::new(value);
+    let on_change: Rc<dyn Fn(&str)> = Rc::new(on_change);
+    let toggle = open.clone();
+    let placeholder: SharedString = placeholder.into();
+    let field_value = value.clone();
+    let field_change = on_change.clone();
+    view()
+        .element_ref(&trigger)
+        .flex_row()
+        .items_center()
+        .w(px(width))
+        .gap(px(3.5))
+        .child(text_field_with(
+            move || field_value(),
+            placeholder,
+            width - CONTROL - 3.5,
+            || false,
+            move |s: &str| field_change(s),
+        ))
+        .child(
+            view()
+                .size(px(CONTROL))
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(widgets::border())
+                .bg(widgets::code_background())
+                .cursor(Cursor::Pointer)
+                .hover(|s| s.opacity(0.85))
+                .on_press(move || toggle.update(|o| *o = !*o))
+                .child(text("▾").text_size(px(8.0)).text_color(widgets::mute())),
+        )
+        .child(when(open, move || {
+            let query = value().trim().to_lowercase();
+            let rows = suggestions
+                .iter()
+                .filter(|s| query.is_empty() || s.to_lowercase().contains(&query))
+                .map(|s| {
+                    let picked = on_change.clone();
+                    let open = open.clone();
+                    let current = value.clone();
+                    let label: &'static str = s;
+                    option_row(
+                        move || label.to_owned(),
+                        move || current().trim() == label,
+                        move || {
+                            picked(label);
+                            open.set(false);
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+            let outside = open.clone();
+            let empty = rows.is_empty();
+            overlay()
+                .anchor(&trigger)
+                .placement(Placement::Bottom)
+                .align(Align::Start)
+                .offset(px(2.0))
+                .on_press_outside(move |_: &Point<Points>| outside.set(false))
+                .child(
+                    view()
+                        .w(px(width))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(widgets::border())
+                        .bg(move || theme().popover)
+                        .shadow([BoxShadow {
+                            offset_x: px(0.0),
+                            offset_y: px(4.0),
+                            blur: px(12.0),
+                            spread: px(0.0),
+                            color: rgba(0x00000033).into(),
+                            inset: false,
+                        }])
+                        .py(px(3.5))
+                        .flex_col()
+                        .child(if empty {
+                            text(l10n::translate("（空）")).text_size(px(SMALL)).text_color(widgets::mute()).px(px(8.0)).into_element()
+                        } else {
+                            scroll().max_h(px(220.0)).flex_col().children(rows).into_element()
+                        }),
+                )
+                .into_element()
         }))
         .into_element()
 }

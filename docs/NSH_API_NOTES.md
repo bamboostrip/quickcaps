@@ -479,3 +479,59 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
    thumbnails) ↔ `剪贴板历史: 80 条（图片 34，缩略图 2）`. The UI log never records clipboard contents.
 10. Pre-existing NSH debug warning seen with the apps window (same in preferences): "a signal was written in an effect
     at preferences/apps.rs:283" (the tab's draft-sync effect; debug builds only). Not touched here.
+
+## 18. Phase 4 (命令面板 / 编辑键位 / IPC 调试, 2026-12-31): what we verified
+
+1. **Keys while an `Input` has the focus.** On Windows a focused single-line `Input` keeps every editing key to
+   itself: ancestor `on_key_down` listeners only hear function keys and Tab (`nsh_core::keyboard::input_passes_key`,
+   `keyboard.rs:208`; platform `keyboard.rs:578 passing_field`), and `Input::on_key_press` is emitted only for
+   `Backspace` / `Enter` / `Escape` (`nsh-platform-windows/src/text_input.rs:5648, 5680, 5695` — the doc also
+   promises ArrowUp/ArrowDown, the Windows backend does not send them). Window dispatch order (`input.rs:2250`):
+   shortcuts → system → **keymap** (`crate::keymap::key`) → raw `on_key_down` + capture rules → … → `text_input::key`
+   → `app_window::escape` (closeOnEscape) → navigation → scroll → tab. So the palette binds its keys with the app
+   keymap: `on_key_with("down"|"up"|"enter"|"escape", KeyOptions { when: When::Always, ..Default::default() }, |_: &str| ..)`
+   in the component body (prelude; `When` is `nsh_core::keymap::When`). `When::Auto` would not fire — named keys count as
+   `edits_text()` (`keymap.rs:490`); with `Always` the binding runs before the input, so the caret does not move and a
+   Popup's Escape-close never happens (Escape hides the pad instead, as legacy). **runtime-verified**: `PostMessageW(hwnd,
+   WM_KEYDOWN/WM_KEYUP, VK_DOWN)` twice moved the highlight to row 3, five VK_UP presses clamped at row 0, VK_ESCAPE left
+   the HWND alive but invisible. Headless: bindings are kept but nothing fires them; test the selection logic directly.
+2. **Clipboard write API exists**: `set_clipboard_text(text) -> Answer<ClipboardWrite>` (prelude, `element/ambient.rs:903`;
+   Windows backend `system.rs:5059+`). `Answer<T>` is a `Future<Output = T>`; `ClipboardWrite::{Written, Failed, Requested}`
+   (Requested = platform does not say). Await it in a `spawn`. 复制 JSON uses it (**UNVERIFIED at runtime** — nobody pressed
+   复制 JSON on the user's desktop; it would overwrite their clipboard).
+3. **Polling pattern** (IPC 调试): three tasks `spawn`ed from the component body, all owned by the window:
+   `loop { refresh(state).await; timer(Duration::from_secs(2)).await; }`, `loop { rx.changed().await; state.update(..) }`
+   on a `tokio::sync::watch` (`ipc::subscribe_requests`) and the usual `broadcast` event loop. No `tokio::time` anywhere.
+   **runtime-verified**: the window showed `界面 1 条 · 引擎 150 条` within 4 s, matching `/qxe/debug/ipc-log {limit:150}`
+   (150 items) read with a PowerShell ClientWebSocket; the UI's own `/qxe/environment` row sat between the engine rows
+   at the right timestamps (engine `at_ms` converted with `now - uptime_secs*1000 + at_ms`).
+4. **Scroll metrics / follow**: `scroll().element_ref(&r).on_scroll(|e: &ScrollEvent| ..)` gives `offset`, `content_size`,
+   `size` (prelude `ScrollEvent`; points are `Points(f32)`, `.0`), so legacy's `scrollHeight - scrollTop - clientHeight
+   < 40` is `e.content_size.height.0 - e.offset.y.0 - e.size.height.0 < 40.0`; `ElementRef::scroll_to_end(false)`
+   (`element_ref.rs:713`) is the auto-scroll. An `effect` on a signature of the row set schedules `set_timeout(40 ms, ..)`
+   so the command goes out after the new rows are laid out. `ElementRef` has `measure()` / `measure_scroll_position()`
+   (async) but no scroll-offset getter, hence the event. **UNVERIFIED at runtime** (needs wheel input).
+5. **Multiline `Input` does not wrap** long lines (no wrap prop anywhere in nsh-core); the read-only detail / result panes
+   use a wrapped mono `text` in a scroll box (`ipc_debug::pre_box`) instead of `settings::text_area` — not selectable,
+   but readable. The editable composer body stays an `Input`; `settings::text_area_placeholder` is the new placeholder
+   variant.
+6. **Datalist-like field**: `settings::combo_field(value, placeholder, &'static [&str], width, on_change)` — text field +
+   ▾ trigger whose `overlay()` lists only the suggestions containing the current text (case-insensitive) inside a
+   `scroll().max_h(220)` (`popup_list`'s own card is not scrollable, 45 routes would be clipped). **UNVERIFIED at
+   runtime** (opening it needs a click; headless covers the filtering).
+7. **Headless gotchas**: input *values* are not in `texts()` (placeholders are not either); `screen().input_text("text:…")`
+   or `matches("text:…")` match an input's text or placeholder. A `text:` value that starts with `/` is parsed as a regex
+   (`/pattern/flags`, nsh-testing `selector.rs:73`) — write `text:/qxe\\/environment/` or anchor with `^`. `Point::new(x, y)`
+   and `geometry::size(..)` build a `ScrollEvent` for unit tests. serde_json's map is sorted (no `preserve_order`), so
+   `ipc_brief` of a multi-key object is not in insertion order (JS `JSON.stringify` is) — irrelevant for display.
+8. **Popup focus**: `--window=command-pad` from our shell stays out of the foreground (`ex=0x88` = TOPMOST|TOOLWINDOW, 680×520
+   at (620,264), title 命令面板, caret visible in the search box); the OS keeps whatever was focused. Prev-window capture
+   (`command_pad::capture_prev`, run in the component body before the pad activates) found `None` in that scenario; the
+   "opened from preferences" case was not exercised (needs a `/qxf/window/action` push) — unit-level only.
+9. **Runtime click gotcha**: the IPC window rebuilds its rows every 2 s (`dynamic`), so a SendInput down/up that straddles a
+   rebuild is lost; one of three row clicks did not select. Not an app bug (legacy re-painted every 2 s too).
+10. **Engine values compared** (read-only): `/qxe/commands` 76 items in 1 layer `QuickCaps 1.0 (Windows)` ↔ `命令面板: 76 条命令`
+   and the list; `/qxe/config` 1 enabled layer ↔ `编辑键位: 1 个启用的层`; `/qxe/debug/socket-sessions` → `#1 ws tauri://localhost`
+   (origin is the engine's default for a WS client) ↔ the sessions panel; `/qxe/environment` `socket_port=58071` ↔
+   `ws://127.0.0.1:58071/ws?token=***`. The debug window's own two poll routes never enter the UI log (`ipc::QUIET_ROUTES`).
+
