@@ -3,7 +3,8 @@
 //! 结构：
 //! - [`run`]：初始化日志 → 起 IPC 线程 → `nsh_platform_windows::run_app`（在 Windows 上永不返回）
 //! - [`App`]：根组件，一个看不见的宿主（NSH 窗口模型 v2：根不声明窗口，宿主窗口永不显示）。
-//!   负责设置退出模式（没窗口也常驻）、在引擎线程上消费引擎事件、打开启动窗口
+//!   负责在引擎线程上消费引擎事件、打开启动窗口；最后一个窗口关掉进程就退出（NSH 在 Windows 上的默认
+//!   退出模式，同旧版：引擎需要界面时会再拉起一个，并用 CK_WINDOW 指定启动窗口）
 //! - [`ipc`]：WebSocket 客户端（tokio 独立线程，移植自旧版的 IpcState / connect_loop）
 //! - [`locale`]：运行时语言（CK_LOCALE，EVT_LOCALE 在线切换）；[`theme`]：CK_THEME + theme.json
 //! - [`windows`]：12 个窗口的 kind / 尺寸表与 show / hide / toggle / close / activate
@@ -41,8 +42,6 @@ async fn register_fonts() {
 
 use nsh_core::{
     access::{Capabilities, WindowsGrant},
-    desktop::QuitMode,
-    element::desktop::set_quit_mode,
     prelude::*,
 };
 use nsh_platform_windows as platform;
@@ -56,9 +55,8 @@ fn native(registry: &mut Registry) {
 /// 应用根组件：不声明窗口，只做接线。
 #[component]
 pub fn App() -> impl IntoElement {
-    // 窗口全关也常驻：退出只由 quit() 决定（Windows 默认最后一个窗口关掉就退）。
-    // nsh.json 的 application.quitMode 由 nsh 生成的代码设置，纯 run_app 要在这里设。
-    set_quit_mode(QuitMode::Explicit);
+    // 退出模式用 NSH 在 Windows 上的默认值：最后一个窗口关掉进程就退出。旧版界面就是这样，引擎的
+    // ensure_ui_with 靠 try_wait 发现界面退出了再按需拉起（启动窗口由 CK_WINDOW 指定）。
     // 引擎事件 → 窗口动作 / 语言切换，在引擎线程上执行（spawn 的 future 跑在引擎线程）。
     // 窗口显隐必须在 Rust 侧先处理一遍：所有窗口都隐藏时页面不会被节流，但 NSH 这边没有
     // 「页面 JS」可依靠，所以这里就是唯一处理点。

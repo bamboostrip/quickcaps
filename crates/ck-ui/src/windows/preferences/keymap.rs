@@ -449,15 +449,28 @@ fn editor_card(state: Signal<PrefsState>, draft: Draft, dirty: impl Fn() -> bool
         let state = state.clone();
         move || state.with(|s| issues(&s.status).len())
     };
+    // 没连上引擎时状态未知：显示「未连接」而不是「配置有效」（旧版离线也会显示有效，这是误导）
     let status_tag = when(
         {
-            let error_count = error_count.clone();
-            move || error_count() == 0
+            let state = state.clone();
+            move || !state.with(|s| s.online)
         },
-        move || settings::tag(l10n::tr("配置有效"), TagKind::Success),
+        move || settings::tag(l10n::tr("未连接"), TagKind::Light),
     )
     .otherwise({
-        move || settings::tag(move || status_label(error_count()), TagKind::Danger)
+        move || {
+            when(
+                {
+                    let error_count = error_count.clone();
+                    move || error_count() == 0
+                },
+                move || settings::tag(l10n::tr("配置有效"), TagKind::Success),
+            )
+            .otherwise({
+                move || settings::tag(move || status_label(error_count()), TagKind::Danger)
+            })
+            .into_element()
+        }
     });
     let actions = view()
         .flex_row()
@@ -840,5 +853,14 @@ mod headless {
         let mut app = mount((prefs(true), Some(9)));
         app.wait_for("当前生效的键位").expect("层卡");
         assert!(app.screen().texts().join(" | ").contains("down"), "越界的下标夹到最后一层");
+
+        // 4. 没连上引擎：状态标签是「未连接」，不能显示「配置有效」
+        drop(app);
+        let mut offline = prefs(true);
+        offline.online = false;
+        let mut app = mount((offline, None));
+        app.wait_for("未连接").expect("离线状态标签");
+        let texts = app.screen().texts().join(" | ");
+        assert!(!texts.contains("配置有效"), "离线不能显示配置有效: {texts}");
     }
 }
