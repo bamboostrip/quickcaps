@@ -8,6 +8,9 @@
   "theme": "theme.json",
   "rust": ".",
   "root": "App",
+  "application": {
+    "quitMode": "explicit"
+  },
   "capabilities": {
     "windows": { "overlay": true }
   }

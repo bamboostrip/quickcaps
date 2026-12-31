@@ -196,6 +196,24 @@ pub fn subscribe_requests() -> watch::Receiver<u64> {
 }
 
 static IPC: once_cell::sync::OnceCell<IpcHandle> = once_cell::sync::OnceCell::new();
+/// tokio 运行时的句柄（connect_loop 在运行时里跑，第一次进入时记下）：给不在运行时里的代码起计时任务用。
+static TOKIO: once_cell::sync::OnceCell<tokio::runtime::Handle> = once_cell::sync::OnceCell::new();
+
+/// 起一个 tokio 侧的计时：`after` 到点后 receiver 收到 `()`。
+///
+/// 为什么绕到 tokio：空闲退出要在一个窗口都没有时计时，这段等待必须完全独立于 NSH 的调度（NSH 的 `timer`
+/// 只在归属根组件的任务里可靠——窗口回调里 spawn 的任务会随窗口销毁被丢掉）。tokio 在 `ck-ipc` 线程上自己跑，
+/// 到点后经 oneshot 的 waker 把等它的 NSH 任务叫醒（实测没有可见窗口时也能唤醒，和引擎事件同一条路）。
+/// oneshot 不依赖 tokio 运行时上下文，可以直接在 NSH 的执行器上 await。IPC 没启动时返回 None。
+pub fn sleep(after: Duration) -> Option<tokio::sync::oneshot::Receiver<()>> {
+    let runtime = TOKIO.get()?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    runtime.spawn(async move {
+        tokio::time::sleep(after).await;
+        let _ = tx.send(());
+    });
+    Some(rx)
+}
 /// 引擎线程消费的窗口 / 语言事件接收端：App 根组件启动时取走一次。
 static ENGINE_EVENTS_RX: Mutex<Option<mpsc::UnboundedReceiver<EngineEvent>>> = Mutex::new(None);
 
@@ -423,6 +441,7 @@ async fn connect_loop(
     connected: Arc<AtomicBool>,
 ) {
     let mut sweep = tokio::time::interval(REQUEST_TIMEOUT / 12);
+    let _ = TOKIO.set(tokio::runtime::Handle::current());
     loop {
         let (port, token) = endpoint();
         if port == 0 {

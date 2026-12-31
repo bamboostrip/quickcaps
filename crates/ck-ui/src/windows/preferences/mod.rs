@@ -232,15 +232,47 @@ fn main_area(state: Signal<store::PrefsState>) -> AnyElement {
         .into_element()
 }
 
-/// 没加载完显示「加载中…」，加载失败显示红色横幅（旧版控制台报错 + 空数据，这里至少告诉用户原因）。
+/// 没加载完显示「加载中…」，加载失败显示红色横幅 + 「启动引擎」按钮（旧版只有一句报错）。
 fn load_notice(state: Signal<store::PrefsState>) -> AnyElement {
+    let starting = signal(false);
     dynamic(move || {
         state.with(|s| match (&s.error, s.loaded) {
-            (Some(err), _) => settings::danger_banner(err.clone()).into_element(),
+            (Some(err), _) => offline_banner(err.clone(), starting),
             (None, false) => widgets::empty_hint(l10n::tr("加载中…")).into_element(),
             (None, true) => view().into_element(),
         })
     })
+}
+
+/// 离线横幅：原因 + 「启动引擎」。引擎和界面是两个进程（钩子 / 托盘必须和界面隔离），所以界面不自己变成引擎，
+/// 只把同目录的 QuickCaps.exe 叫起来（`engine::spawn`），之后靠 ipc 的重连循环自动连上、横幅随 load_all 消失。
+fn offline_banner(err: String, starting: Signal<bool>) -> AnyElement {
+    let action = when(
+        move || starting.get(),
+        move || {
+            text(l10n::tr("正在连接引擎…"))
+                .text_size(px(12.0))
+                .text_color(move || theme().destructive)
+                .into_element()
+        },
+    )
+    .otherwise(move || {
+        settings::button(l10n::tr("启动引擎"), settings::ButtonKind::Primary, move || {
+            starting.set(true);
+            spawn(async move {
+                if let Err(e) = crate::engine::spawn() {
+                    starting.set(false);
+                    settings::alert(e).await;
+                }
+            });
+        })
+    });
+    // 横幅和下面的页面标题留一点空隙
+    view()
+        .w_full()
+        .child(settings::danger_banner_with_action(err, Some(action.into_element())))
+        .pb(px(8.4))
+        .into_element()
 }
 
 /// 选中页的主体；切换标签时整块重画（各页内部的草稿信号随之重建，同旧版 innerHTML 重做）。
@@ -407,6 +439,8 @@ mod tests {
         app.wait_for("未连接").expect("未连接标签");
         let texts = app.screen().texts().join(" | ");
         assert!(texts.contains("尚未连接到引擎"), "{texts}");
+        assert!(texts.contains("启动引擎"), "离线横幅要有启动引擎按钮: {texts}");
+        assert!(!texts.contains("正在连接引擎…"), "{texts}");
         assert!(texts.contains("序列与时间参数"), "高级页没连上引擎也能画: {texts}");
     }
 }

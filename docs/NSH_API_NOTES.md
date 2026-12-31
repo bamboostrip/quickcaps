@@ -591,3 +591,23 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
    `/NOCD /V2` from `installer\`) into `target\ck-setup-compile-test.exe` works (5.2 MB with the final exes) and touches no process.
    Test scripts (`tests/*.ps1`) can only be parser-checked here (`Parser::ParseFile`), never executed: `Start-TestEngine` kills
    every QuickCaps process and the user's daily-driver engine was running.
+
+## 20. Idle exit + launching the engine (post-migration follow-up)
+
+- **Tasks spawned inside a window's `on_open_change` (or any window-owned listener) die with the window.**
+  Our first idle-quit timer was `spawn`ed from `on_open_change` → it logged "timer started" and then never
+  fired, because the window's component tree (the task's owner) was disposed right after. Long-lived work
+  belongs to the root component: the window callback only pushes a request into an `mpsc` channel, and a
+  task spawned by the root (`App`) loops on `requests.recv()`.
+- **A root-owned task is woken with no visible window** — by engine events (verified: `/qxe/utils/show-window`
+  after all windows were closed reopened the window within 2 s) and by a `tokio::sync::oneshot` fired from the
+  `ck-ipc` thread (`ipc::sleep`). So "UI process alive with zero windows" is a usable state; we use it to
+  delay quitting (`CK_UI_IDLE_SECS`=180, `CK_UI_HIDDEN_IDLE_SECS`=420 when only hidden overlays remain).
+- `set_quit_mode(QuitMode::Explicit)` + `quit()` from `nsh_core::element::desktop`; `nsh.json`
+  `application.quitMode: "explicit"` for `nsh run`. Headless: `QUITTING` is an `AtomicBool` so tests on
+  another thread can observe it; `IdleHost` builds its own channel because the real one is process-global.
+- `tasklist /FI "IMAGENAME eq QuickCaps.exe" /FO CSV /NH` + `CREATE_NO_WINDOW` is enough to avoid a second
+  engine (two engines = two global hooks). Engine lookup mirrors the engine's `ui_exe_path`: `CK_ENGINE_PATH`
+  → own dir → sibling `target\{release,debug}` → `%LOCALAPPDATA%\Programs\QuickCaps`.
+- Headless `run_for` advances frame by frame but the first poll of a freshly spawned task may happen at the end
+  of the first `run_for`; assert only outside the uncertain window (see `idle_tests`).

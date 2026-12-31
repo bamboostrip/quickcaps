@@ -314,6 +314,20 @@ const RAW: &[(&str, &str)] = &[
     ("还没有请求", "No requests yet"),
     ("先填一个路由", "Enter a route first"),
     ("请求体不是合法 JSON:\n", "Invalid JSON request body:\n"),
+    // 离线横幅：从界面拉起引擎
+    ("启动引擎", "Start Engine"),
+    ("正在连接引擎…", "Connecting to the engine…"),
+    (
+        "引擎已在运行，但界面连不上（检查数据目录或端口是否一致）",
+        "The engine is running but the UI cannot connect (check that the data directory and port match)",
+    ),
+    (
+        "找不到 QuickCaps.exe（可用环境变量 CK_ENGINE_PATH 指定）",
+        "QuickCaps.exe not found (set the CK_ENGINE_PATH environment variable)",
+    ),
+    ("启动引擎失败: ", "Failed to start the engine: "),
+    ("；为避免启动第二个引擎，已取消", "; cancelled to avoid starting a second engine"),
+    ("tasklist 调用失败: ", "tasklist failed: "),
 ];
 
 fn table() -> &'static Vec<(&'static str, &'static str)> {

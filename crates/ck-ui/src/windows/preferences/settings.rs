@@ -620,18 +620,31 @@ pub fn button_group(buttons: Vec<AnyElement>) -> AnyElement {
 
 /// 危险色横幅（`.notification.is-danger.is-light`）：读取失败之类的整块提示。
 pub fn danger_banner(content: impl IntoReactive<SharedString>) -> AnyElement {
+    danger_banner_with_action(content, None)
+}
+
+/// 带一个尾部动作的危险横幅：文案占满一行（可换行），右侧放按钮（如离线时的「启动引擎」）。
+pub fn danger_banner_with_action(
+    content: impl IntoReactive<SharedString>,
+    action: Option<AnyElement>,
+) -> AnyElement {
     view()
         .w_full()
         .rounded(px(4.0))
         .bg(move || theme().destructive.opacity(0.12))
         .px(px(12.0))
         .py(px(10.0))
+        .flex_row()
+        .items_center()
+        .gap(px(11.2))
         .child(
             text(content)
+                .flex_1()
                 .text_size(px(12.0))
                 .line_height(px(16.0))
                 .text_color(move || theme().destructive),
         )
+        .children(action)
         .into_element()
 }
 

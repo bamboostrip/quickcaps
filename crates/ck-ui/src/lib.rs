@@ -3,11 +3,12 @@
 //! 结构：
 //! - [`run`]：初始化日志 → 起 IPC 线程 → `nsh_platform_windows::run_app`（在 Windows 上永不返回）
 //! - [`App`]：根组件，一个看不见的宿主（NSH 窗口模型 v2：根不声明窗口，宿主窗口永不显示）。
-//!   负责在引擎线程上消费引擎事件、打开启动窗口；最后一个窗口关掉进程就退出（NSH 在 Windows 上的默认
-//!   退出模式，同旧版：引擎需要界面时会再拉起一个，并用 CK_WINDOW 指定启动窗口）
+//!   负责在引擎线程上消费引擎事件、打开启动窗口；退出由 `windows` 的空闲计时决定（没有可见窗口几分钟后
+//!   退出，同旧版「最后一个窗口关掉就退」只是多留几分钟；引擎需要界面时会再拉起，CK_WINDOW 指定启动窗口）
 //! - [`ipc`]：WebSocket 客户端（tokio 独立线程，移植自旧版的 IpcState / connect_loop）
 //! - [`locale`]：运行时语言（CK_LOCALE，EVT_LOCALE 在线切换）；[`theme`]：CK_THEME + theme.json
-//! - [`windows`]：12 个窗口的 kind / 尺寸表与 show / hide / toggle / close / activate
+//! - [`windows`]：12 个窗口的 kind / 尺寸表与 show / hide / toggle / close / activate，以及空闲退出
+//! - [`engine`]：从界面拉起引擎（偏好设置离线横幅上的「启动引擎」）
 //! - [`register_fonts`]：把编译进 exe 的两款字体（正文 quickcaps-funkey、等宽 Source Code Pro）注册给 NSH
 //!
 //! 引擎契约不变：`SOCKET_PORT` / `SOCKET_TOKEN` / `CK_WINDOW` / `CK_THEME` / `CK_LOCALE`，
@@ -16,6 +17,7 @@
 //! 线程模型：`run_app` 把应用放在自己的 `nsh-ui` 线程上（即引擎线程），信号、窗口、组件都只在那条线程；
 //! tokio 与 WebSocket 在 `ck-ipc` 线程；两边只经 `tokio::sync` 通道说话（它们不依赖 tokio 运行时，
 //! 可以在 NSH 的执行器上直接 await）。
+pub mod engine;
 pub mod ipc;
 pub mod locale;
 pub mod theme;
@@ -42,6 +44,8 @@ async fn register_fonts() {
 
 use nsh_core::{
     access::{Capabilities, WindowsGrant},
+    desktop::QuitMode,
+    element::desktop::set_quit_mode,
     prelude::*,
 };
 use nsh_platform_windows as platform;
@@ -55,8 +59,11 @@ fn native(registry: &mut Registry) {
 /// 应用根组件：不声明窗口，只做接线。
 #[component]
 pub fn App() -> impl IntoElement {
-    // 退出模式用 NSH 在 Windows 上的默认值：最后一个窗口关掉进程就退出。旧版界面就是这样，引擎的
-    // ensure_ui_with 靠 try_wait 发现界面退出了再按需拉起（启动窗口由 CK_WINDOW 指定）。
+    // 退出模式 Explicit：NSH 在 Windows 上默认「最后一个窗口关掉就退」，我们改成空闲计时（windows::schedule_idle_quit）：
+    // 没有可见窗口几分钟后退出，只剩隐藏浮层再多等几分钟。旧版界面是关掉立刻退出，引擎的 ensure_ui_with
+    // 靠 try_wait 发现界面退出了再按需拉起（启动窗口由 CK_WINDOW 指定）——这里只是把「立刻」放宽，语义不变。
+    set_quit_mode(QuitMode::Explicit);
+    windows::mark_running();
     // 引擎事件 → 窗口动作 / 语言切换，在引擎线程上执行（spawn 的 future 跑在引擎线程）。
     // 窗口显隐必须在 Rust 侧先处理一遍：所有窗口都隐藏时页面不会被节流，但 NSH 这边没有
     // 「页面 JS」可依靠，所以这里就是唯一处理点。
@@ -83,6 +90,20 @@ pub fn App() -> impl IntoElement {
             }
             log::warn!("引擎事件通道已关闭");
         });
+    }
+    // 空闲退出计时（随应用存活；窗口自己的任务会随窗口销毁被丢掉）
+    if let Some(requests) = windows::take_idle_requests() {
+        spawn(windows::idle_loop(
+            requests,
+            ipc::sleep,
+            || (windows::idle_secs(), windows::hidden_extra_secs()),
+            || (windows::visible_count(), windows::open_count()),
+            || {
+                for name in windows::open_names() {
+                    windows::close(&name);
+                }
+            },
+        ));
     }
     // 启动窗口：CK_WINDOW / --window=<name>，默认 preferences；浮层不抢焦点。
     // 放到任务里开：open_window 会写信号，在组件体里写会让响应图在渲染中重跑（NSH 会警告）。
