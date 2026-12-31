@@ -298,7 +298,8 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
    check flags — `Get-Process .MainWindowHandle` is set for overlays too, but `cua`/`listApps` do not list ownerless
    tool windows (and delegated agents cannot get cua app approval); a GDI `CopyFromScreen` grab works instead.
 10. The engine pushes `/qxf/locale` right after the WS handshake; `locale::apply` is idempotent and writes the
-    signal every time (equal values notify nobody).
+    signal every time — **wrong for a `global` signal: it is made with `SignalEquals::Never`, so every write notifies, even an
+    equal one** (see §19.3; `apply` now writes only when the locale changed).
 
 ## 14. Phase 1 (HUD / toast / which-key, 2026-12-31): patterns we verified
 
@@ -324,7 +325,8 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
    `IntoIterator`, so `Option<AnyElement>` is a conditional child (`children(opt)`, never `child(opt)`).
    `FluentBuilder::when(cond, |view| ..)` is decided once (good for "last row without border").
 5. **Fonts / text.** `font_family(impl IntoReactive<SharedString>)` takes **one** family (no CSS list): we use
-   `theme().font_mono` or `"Consolas"`. `TextShadow { color: Color (From<Rgba>/From<Hsla>), offset_x, offset_y, radius: Points }`
+   `theme().font_mono` or `"Consolas"` — **wrong for Windows: the backend splits a comma stack and uses the first installed
+   family (§19.4)**. `TextShadow { color: Color (From<Rgba>/From<Hsla>), offset_x, offset_y, radius: Points }`
    through `Styled::text_shadow([..])` (prelude). `Hsla` fields are `h/s/l/a` (`.alpha(a)` is a *setter*).
    `AdaptiveColor::rgb(light, dark)` / `.opacity(f)`; `theme().color("text-mute")` for app tokens.
 6. **Placement.** `default_position(WindowPosition::Center)` puts which-key at exactly the screen centre (460×300 →
@@ -533,5 +535,59 @@ so the "foreground unchanged" check is only meaningful together with `WS_EX_NOAC
 10. **Engine values compared** (read-only): `/qxe/commands` 76 items in 1 layer `QuickCaps 1.0 (Windows)` ↔ `命令面板: 76 条命令`
    and the list; `/qxe/config` 1 enabled layer ↔ `编辑键位: 1 个启用的层`; `/qxe/debug/socket-sessions` → `#1 ws tauri://localhost`
    (origin is the engine's default for a WS client) ↔ the sessions panel; `/qxe/environment` `socket_port=58071` ↔
-   `ws://127.0.0.1:58071/ws?token=***`. The debug window's own two poll routes never enter the UI log (`ipc::QUIET_ROUTES`).
+    `ws://127.0.0.1:58071/ws?token=***`. The debug window's own two poll routes never enter the UI log (`ipc::QUIET_ROUTES`).
 
+## 19. Phase 5 (cleanup & polish, 2026-12-31): what we verified
+
+1. **`close_on_blur` on Popups.** `WindowKind::Popup` closes on press, **Escape and blur** (§9 table) — a menu's semantics. The
+   legacy command palette stayed open when the user clicked another app, so `command-pad` sets `close_on_blur: Some(false)`
+   (`windows::command_pad_stays_open`) and keeps Escape. Unit-tested on the resolved attributes
+   (`command_pad_keeps_open_when_it_loses_focus`).
+2. **"a signal was written in an effect"** (`reactive.rs::warn_write`: debug builds only, once per signal and site). Both sites
+   now derive instead of write:
+   - `preferences/apps.rs`: the layer pick is `linked_signal(move || layer_names.get().first()..)` over a `computed` names list —
+     NSH's prescribed replacement (reactivity.md: "Use it in place of an effect that writes a signal"). A memo notifies only
+     when its result changes, so the per-second tick (another field of `PrefsState`) does not re-run it; the user's pick holds
+     until the list really changes, then resets to the first entry (what the legacy re-rendered form did too).
+     **`linked_signal` / `LinkedSignal` are not in the 0.12.0 prelude**: `use nsh_core::element::linked_signal;`.
+     `LinkedSignal<T>` is `Copy` with `get / with / get_untracked / set / update`; `set` holds "until `f`'s sources change, then
+     `f()` replaces it, even when it is equal to the old result".
+   - `preferences/keymap.rs`: the editor draft is a derived value (`Draft { raw: Memo<String>, edited: Signal<Option<String>>,
+     base: Signal<String> }`, text = `edited.get().unwrap_or_else(|| raw.get())`), written only by the editor's `on_change`
+     listener and by `resync()` after the page's own actions; the old `effect` comparing previous / new raw (`draft_sync`) is
+     gone, the pure decisions are `edited_after` (input equal to raw = clean) and `keep_hint`. Headless test
+     `keymap_tab_mounts_and_follows_a_reload` (injected state + manual clock + `run_for`).
+   **runtime-verified**: `ui.log` for `--window=command-pad`, `preferences` with `CK_TAB=apps` / `CK_TAB=keymap` and
+   `--window=ipc-debug` has no `signal was written` line any more.
+3. **A pre-existing panic this exposed: "a signal always holds a value"** (`element/reactive.rs::read_any`), logged as
+   `ERROR [js] …keymap::Keymap failed` on every keymap-tab open since Phase 2b (nobody grepped ui.log for ERROR). Cause:
+   `Signal::update` **takes the value out of the node** while its closure runs (`take_signal_value` → `UpdateGuard` puts it back
+   on drop), and `store::load_all` called `s.apply_env_locale()` inside `state.update(..)`, which writes the locale signal — a
+   `global` (`SignalEquals::Never`, every write notifies) — so every reader of `state` (the keymap tab's layer table, in a
+   `dynamic`) re-ran synchronously and read a value-less node. Fix: `locale::apply` writes only when the locale changed, and
+   `load_all` applies the environment locale after the `update` (`state.with_untracked(..)`). **Rule: never write a signal
+   inside another signal's `update` closure.** **runtime-verified**: keymap tab opens with zero WARN / ERROR lines now.
+4. **Fonts work at 0.12.0** (**runtime-verified**, A/B screenshots). The engine's `Engine::register_font` setup hook is not
+   reachable from `run_app` (no `setup` in `AppOptions`), and registry `FontAsset`s (`asset!("fonts/X.ttf")`) are loaded from an
+   on-disk `asset_base` (`nsh-engine/src/lib.rs:4152,5594`), i.e. packaged apps. What works for an exe-embedded font is the
+   prelude's `register_font(data: impl Into<Vec<u8>>) -> Answer<Result<String, String>>` (`element/ambient.rs:1019`) awaited in
+   a `spawn`ed task on the engine thread before the startup window opens. It answers the font's **internal** family name
+   (`text::font_family`: typographic name 16, else name 1). `crates/ck-ui/assets/fonts/quickcaps-funkey.ttf` answers **`capslox`**
+   — the legacy `quickcaps-funkey` was only the CSS @font-face alias — so `theme.json` names `capslox`; Source Code Pro (variable)
+   answers `Source Code Pro`. Registration: DirectWrite in-memory loader + custom collection (`text.rs::add_font`) and GDI
+   `AddFontMemResourceEx` (for RichEdit inputs); the font cache is cleared. Tokens `font-sans` / `font-mono` are comma stacks:
+   the core makes `font-sans` the default text font (`Core::set_default_font`, laid out again when tokens change), and the
+   Windows backend splits a stack and uses the first installed family, custom fonts first, with a DWrite fallback chain for
+   missing glyphs (`nsh-platform-windows/src/text.rs::family_names` / `resolve_family`) — so `font_family(..)` **does** take a
+   CSS list on Windows (§14.5 corrected); CJK falls back to Microsoft YaHei. Headless: `ApproxTextEngine` refuses custom fonts
+   ("this text engine does not support custom fonts"), so headless tests can only check the stack strings; a registration
+   after the first frame re-measures (`Core::fonts_changed`).
+5. **Release profile is fine with NSH**: `cargo build --release -p ck-ui` (opt-level=s, lto, codegen-units=1, panic=abort,
+   strip) builds in ~4.5 min, `QuickCapsUI.exe` = 11.1 MB (11,659,264 bytes); the release binary opens the preferences window, registers both
+   fonts and logs `已连接到引擎`. `cargo build -p ck-ui`: no warnings; `cargo test --workspace --locked`: 157 passed
+   (ck-core 39 + ck-engine 23 + ck-ui 95).
+6. **Tooling**: `makensis` v3.13 is at `..\tools\nsis\Bin\makensis.exe` (build.ps1's fallback path), not on PATH. Compiling
+   the stripped `QuickCaps.nsi` through a wrapper (`!include "..\installer\QuickCaps.nsi"` + an overridden `OutFile`, run with
+   `/NOCD /V2` from `installer\`) into `target\ck-setup-compile-test.exe` works (5.2 MB with the final exes) and touches no process.
+   Test scripts (`tests/*.ps1`) can only be parser-checked here (`Parser::ParseFile`), never executed: `Start-TestEngine` kills
+   every QuickCaps process and the user's daily-driver engine was running.

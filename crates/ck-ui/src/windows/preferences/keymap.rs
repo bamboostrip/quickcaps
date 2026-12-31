@@ -6,14 +6,12 @@
 //! （键帽 + 动作说明）。动作说明 [`describe_action`] 是旧版 `describeAction` 的移植。
 //!
 //! 草稿与旧版的差别：旧版每次 `loadAll()` 后整页重画，编辑框无条件换成磁盘上的文本（引擎推送
-//! `/qxf/config/reloaded` 时正在输入的内容会丢）。这里编辑框绑到草稿信号，原文变化时按 [`draft_sync`] 决定：
-//! 草稿干净（等于上一份原文）就跟着换；有未保存的修改就保留草稿并显示一条提示；只有本页自己的
+//! `/qxf/config/reloaded` 时正在输入的内容会丢）。这里编辑框绑到草稿 [`Draft`]——全是派生值，不在 effect
+//! 里写信号（NSH 调试构建会警告 a signal was written in an effect）：编辑框内容 = 用户未保存的输入，没有输入
+//! 就是磁盘原文，所以原文变化时干净的草稿自然跟着换、有未保存修改的自然保留并显示一条提示；只有本页自己的
 //! 保存 / 重新读取 / 恢复默认 才无条件用磁盘内容覆盖草稿。
 //!
-//! 纯逻辑（层 / 错误解析、动作说明、草稿决策、保存回复判定）不依赖 NSH，可以单测。
-use std::cell::RefCell;
-use std::rc::Rc;
-
+//! 纯逻辑（层 / 错误解析、动作说明、草稿决策 [`edited_after`] / [`keep_hint`]、保存回复判定）不依赖 NSH，可以单测。
 use nsh_base::theme;
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
@@ -118,24 +116,74 @@ pub fn status_label(error_count: usize) -> String {
     }
 }
 
-/// 原文变化时草稿怎么办（见模块说明）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DraftSync {
-    /// 原文没变，什么都不做。
-    Unchanged,
-    /// 草稿干净（等于上一份原文，或恰好等于新原文）：草稿换成新原文。
-    Follow,
-    /// 草稿有未保存的修改：保留草稿，显示提示。
-    Keep,
+/// 输入之后的「已修改」内容（见模块说明）：内容和原文一样就是干净（`None`，编辑框跟着原文走），否则记下输入。
+pub fn edited_after(input: &str, raw: &str) -> Option<String> {
+    (input != raw).then(|| input.to_owned())
 }
 
-pub fn draft_sync(previous_raw: &str, new_raw: &str, draft: &str) -> DraftSync {
-    if previous_raw == new_raw {
-        DraftSync::Unchanged
-    } else if draft == previous_raw || draft == new_raw {
-        DraftSync::Follow
-    } else {
-        DraftSync::Keep
+/// 是否显示「引擎重新加载了配置；编辑框里有未保存的修改，已为你保留」：编辑期间原文变了
+/// （`base` ≠ 现在的原文），且草稿仍与原文不同（用户改的恰好就是新原文 → 不用提示，同旧版）。
+pub fn keep_hint(edited: Option<&str>, base: &str, raw: &str) -> bool {
+    edited.is_some_and(|e| e != raw) && base != raw
+}
+
+/// 编辑框草稿（见模块说明「草稿」）。
+#[derive(Clone, Copy)]
+struct Draft {
+    /// 磁盘原文的 memo：状态里每秒一拍的 tick 改的是别的字段，memo 值不变就不通知。
+    raw: Memo<String>,
+    /// 用户自上次 [`Draft::resync`] 以来的输入；`None` = 干净，编辑框就显示原文。
+    edited: Signal<Option<String>>,
+    /// 开始编辑时的原文。
+    base: Signal<String>,
+}
+
+impl Draft {
+    fn new(state: Signal<PrefsState>) -> Self {
+        Self {
+            raw: computed(move || state.with(|s| s.raw.clone())),
+            edited: signal(None),
+            base: signal(String::new()),
+        }
+    }
+
+    /// 编辑框当前内容（读取会订阅）。
+    fn text(&self) -> String {
+        self.edited.get().unwrap_or_else(|| self.raw.get())
+    }
+
+    /// 编辑框当前内容，不订阅（保存时取快照）。
+    fn text_untracked(&self) -> String {
+        self.edited.get_untracked().unwrap_or_else(|| self.raw.get_untracked())
+    }
+
+    /// 有未保存的修改（动作行上的「未保存」标签）。
+    fn dirty(&self) -> bool {
+        self.edited.get().is_some_and(|e| e != self.raw.get())
+    }
+
+    /// 是否显示「已为你保留」提示（[`keep_hint`]）。
+    fn hint(&self) -> bool {
+        keep_hint(self.edited.get().as_deref(), &self.base.get(), &self.raw.get())
+    }
+
+    /// 编辑框 `on_change`：按 [`edited_after`] 记下输入；第一次修改时记下当时的原文。
+    fn edit(&self, input: &str) {
+        let raw = self.raw.get_untracked();
+        match edited_after(input, &raw) {
+            None => self.edited.set(None),
+            Some(text) => {
+                if self.edited.get_untracked().is_none() {
+                    self.base.set(raw);
+                }
+                self.edited.set(Some(text));
+            }
+        }
+    }
+
+    /// 本页动作结束后（保存 / 重新读取 / 恢复默认）：草稿换成磁盘上的原文，提示随之消失。
+    fn resync(&self) {
+        self.edited.set(None);
     }
 }
 
@@ -162,7 +210,7 @@ pub fn save_outcome(reply: &Value) -> SaveOutcome {
     SaveOutcome::ReloadFailed(detail)
 }
 
-/// 动作 id → 文案（旧版 `ACTION_LABELS`；英文对照同 `web/i18n.js`）。
+/// 动作 id → 文案（旧版 `ACTION_LABELS`；英文对照同旧版 i18n.js）。
 const ACTION_LABELS: &[(&str, &str)] = &[
     ("show_preferences", "打开偏好设置"),
     ("show_cheat_sheet", "快捷键速查表"),
@@ -281,51 +329,21 @@ pub fn tab() -> AnyElement {
 #[component]
 pub fn Keymap() -> impl IntoElement {
     let state = store::state();
-    let draft = signal(state.with(|s| s.raw.clone()));
-    let hint = signal(false);
-    // 原文变化（引擎重载 → load_all）时的草稿决策；上一份原文记在这里，每秒一拍的 tick 不算变化
-    {
-        let state = state.clone();
-        let draft = draft.clone();
-        let hint = hint.clone();
-        let seen = Rc::new(RefCell::new(draft.get_untracked()));
-        effect(move || {
-            let raw = state.with(|s| s.raw.clone());
-            let previous = seen.borrow().clone();
-            match draft_sync(&previous, &raw, &draft.get_untracked()) {
-                DraftSync::Unchanged => {}
-                DraftSync::Follow => {
-                    *seen.borrow_mut() = raw.clone();
-                    draft.set(raw);
-                    hint.set(false);
-                }
-                DraftSync::Keep => {
-                    *seen.borrow_mut() = raw;
-                    hint.set(true);
-                }
-            }
-        });
-    }
-    let dirty = {
-        let state = state.clone();
-        let draft = draft.clone();
-        move || draft.get() != state.with(|s| s.raw.clone())
-    };
+    let draft = Draft::new(state);
     view()
         .flex_col()
         .w_full()
         .gap(px(21.0))
         .child(settings::page_title(l10n::tr("键位")))
-        .child(editor_card(state.clone(), draft.clone(), hint.clone(), dirty))
+        .child(editor_card(state, draft, move || draft.dirty()))
         .child(layers_card(state))
         .into_element()
 }
 
 /// 本页动作结束后：重拉四份数据，再把草稿换成磁盘上的原文（旧版重画的效果）。
-async fn reload_and_resync(state: Signal<PrefsState>, draft: Signal<String>, hint: Signal<bool>) {
+async fn reload_and_resync(state: Signal<PrefsState>, draft: Draft) {
     let _ = store::load_all(state.clone()).await;
-    draft.set(state.with(|s| s.raw.clone()));
-    hint.set(false);
+    draft.resync();
 }
 
 fn request_or_alert(handle: Option<&'static crate::ipc::IpcHandle>) -> Option<&'static crate::ipc::IpcHandle> {
@@ -339,22 +357,16 @@ fn request_or_alert(handle: Option<&'static crate::ipc::IpcHandle>) -> Option<&'
 }
 
 /// ① 编辑器卡：动作行 + （keymap.jsonc 标签 · 路径 · 状态）+ 编辑框 + 重载提示 + 错误横幅。
-fn editor_card(state: Signal<PrefsState>, draft: Signal<String>, hint: Signal<bool>, dirty: impl Fn() -> bool + 'static) -> AnyElement {
+fn editor_card(state: Signal<PrefsState>, draft: Draft, dirty: impl Fn() -> bool + 'static) -> AnyElement {
     let save = {
-        let draft = draft.clone();
-        let state = state.clone();
-        let hint = hint.clone();
         move || {
-            let raw = draft.get_untracked();
-            let draft = draft.clone();
-            let state = state.clone();
-            let hint = hint.clone();
+            let raw = draft.text_untracked();
             spawn(async move {
                 let Some(handle) = request_or_alert(crate::ipc::handle()) else { return };
                 match handle.request(ck_core::ipc::routes::CONFIG_SAVE, json!({ "raw": raw })).await {
                     Ok(reply) => {
                         let outcome = save_outcome(&reply);
-                        reload_and_resync(state, draft, hint).await;
+                        reload_and_resync(state, draft).await;
                         match outcome {
                             SaveOutcome::Reloaded => settings::toast("键位已保存并热重载"),
                             SaveOutcome::ReloadFailed(detail) => {
@@ -372,38 +384,26 @@ fn editor_card(state: Signal<PrefsState>, draft: Signal<String>, hint: Signal<bo
         }
     };
     let reload = {
-        let draft = draft.clone();
-        let state = state.clone();
-        let hint = hint.clone();
         move || {
-            let draft = draft.clone();
-            let state = state.clone();
-            let hint = hint.clone();
             spawn(async move {
                 if let Some(handle) = crate::ipc::handle() {
                     if let Err(e) = handle.request(ck_core::ipc::routes::RELOAD_CONFIG, Value::Null).await {
                         log::warn!("重新读取配置失败: {e}");
                     }
                 }
-                reload_and_resync(state, draft, hint).await;
+                reload_and_resync(state, draft).await;
             });
         }
     };
     let reset = {
-        let draft = draft.clone();
-        let state = state.clone();
-        let hint = hint.clone();
         move || {
-            let draft = draft.clone();
-            let state = state.clone();
-            let hint = hint.clone();
             spawn(async move {
                 if !settings::confirm("恢复内置默认方案？当前配置会备份为 keymap.jsonc.bak".into(), "恢复默认方案").await {
                     return;
                 }
                 let Some(handle) = request_or_alert(crate::ipc::handle()) else { return };
                 match handle.request(ck_core::ipc::routes::CONFIG_RESET, Value::Null).await {
-                    Ok(_) => reload_and_resync(state, draft, hint).await,
+                    Ok(_) => reload_and_resync(state, draft).await,
                     Err(e) => settings::alert_raw(l10n::tr_format("恢复失败: {}", &[&e])).await,
                 }
             });
@@ -492,17 +492,8 @@ fn editor_card(state: Signal<PrefsState>, draft: Signal<String>, hint: Signal<bo
         .child(widgets::mono(config_path).text_size(px(10.5)).text_color(widgets::mute()).truncate())
         .child(status_tag)
         .into_element();
-    let editor = settings::code_editor(
-        {
-            let draft = draft.clone();
-            move || draft.get()
-        },
-        {
-            let draft = draft.clone();
-            move |s: &str| draft.set(s.to_owned())
-        },
-    );
-    let hint_banner = when(hint, move || {
+    let editor = settings::code_editor(move || draft.text(), move |s: &str| draft.edit(s));
+    let hint_banner = when(move || draft.hint(), move || {
         view()
             .w_full()
             .rounded(px(4.0))
@@ -613,6 +604,48 @@ fn binding_row(binding: Binding) -> Vec<AnyElement> {
 mod tests {
     use super::*;
 
+    static INJECT: parking_lot::Mutex<Option<store::PrefsState>> = parking_lot::Mutex::new(None);
+
+    /// 注入一份已加载的状态，再在 100 ms 后像 `load_all` 那样换掉原文（草稿决策走的就是这条路）。
+    #[component]
+    pub fn InjectedKeymap() -> impl IntoElement {
+        if let Some(prefs) = INJECT.lock().take() {
+            store::state().set(prefs);
+        }
+        spawn(async {
+            timer(std::time::Duration::from_millis(100)).await;
+            store::state().update(|s| s.raw = "reloaded".into());
+        });
+        view().flex_1().px(px(21.0)).py(px(21.0)).child(keymap())
+    }
+
+    #[test]
+    fn keymap_tab_mounts_and_follows_a_reload() {
+        let mut prefs = store::PrefsState::default();
+        prefs.apply_loaded(
+            json!({ "config_path": "C:/x/keymap.jsonc" }),
+            json!({ "layers": [ { "name": "base", "items": [] } ] }),
+            "{ \"layers\": [] }".to_owned(),
+            json!({ "valid": true, "errors": [], "layer_count": 1, "item_count": 0 }),
+            json!({ "general": { "theme": "dark", "locale": "zh-CN" } }),
+        );
+        *INJECT.lock() = Some(prefs);
+        let mut config = nsh_engine::EngineConfig::new(nsh_platform_windows::Root::of::<InjectedKeymap>());
+        config.viewport = size(px(1000.0), px(700.0));
+        // 手动时钟：run_for 推进虚拟时间，100 ms 后的「重载」才会到达（同 toast 的测试）
+        config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now()).with_frames();
+        let mut app = nsh_testing::Headless::start(config).expect("headless 启动");
+        app.wait_for("键位").expect("标题");
+        let texts = app.screen();
+        assert!(texts.matches("text:{ \"layers\": [] }").expect("selector"), "编辑框显示原文");
+        assert!(!texts.matches("未保存").expect("selector"), "干净：没有未保存标签");
+        // load_all 到达：原文变了，草稿干净 → 跟着换，没有提示
+        app.run_for(std::time::Duration::from_millis(300)).expect("run_for");
+        let texts = app.screen();
+        assert!(texts.matches("text:reloaded").expect("selector"), "编辑框跟着换成新原文");
+        assert!(!texts.matches("已为你保留").expect("selector"), "干净时不提示");
+    }
+
     #[test]
     fn layers_and_issues_parse_leniently() {
         let config = serde_json::json!({
@@ -650,15 +683,17 @@ mod tests {
 
     #[test]
     fn draft_follows_only_when_clean() {
-        // 原文没变：什么都不做（每秒一拍的 tick 走这里）
-        assert_eq!(draft_sync("a", "a", "a"), DraftSync::Unchanged);
-        assert_eq!(draft_sync("a", "a", "edited"), DraftSync::Unchanged);
-        // 草稿干净（等于上一份原文）：跟着换
-        assert_eq!(draft_sync("a", "b", "a"), DraftSync::Follow);
+        // 输入和原文一样就是干净：编辑框跟着原文走（原文没变的每秒 tick 什么都不做）
+        assert_eq!(edited_after("a", "a"), None);
+        // 有输入就是「已修改」：原文变化（a → b）时草稿保留……
+        assert_eq!(edited_after("edited", "a"), Some("edited".into()));
+        assert!(keep_hint(Some("edited"), "a", "b"), "保留草稿并提示");
+        // ……干净时（None）跟着换，不提示
+        assert!(!keep_hint(None, "a", "b"));
         // 用户改的恰好就是新原文：不用提示
-        assert_eq!(draft_sync("a", "b", "b"), DraftSync::Follow);
-        // 有未保存的修改：保留草稿
-        assert_eq!(draft_sync("a", "b", "edited"), DraftSync::Keep);
+        assert!(!keep_hint(Some("b"), "a", "b"));
+        // 原文没变（编辑期间没重载）：不提示
+        assert!(!keep_hint(Some("edited"), "a", "a"));
     }
 
     #[test]

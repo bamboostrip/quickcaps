@@ -1,4 +1,4 @@
-//! 「关于」标签页：旧版 `renderAbout` 的移植。界面一行从 Tauri 换成 NSH。
+//! 「关于」标签页：旧版 `renderAbout` 的移植。界面一行写的是 NSH。
 use nsh_base::theme;
 use nsh_core::prelude::*;
 

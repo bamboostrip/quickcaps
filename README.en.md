@@ -1,6 +1,6 @@
 > Language: [中文](README.md) | English
 
-# QuickCaps (Rust + Tauri 2)
+# QuickCaps (Rust + [NSH](https://nsh.dev))
 
 **QuickCaps** is a Windows keyboard enhancement tool: **CapsLock as a modifier** + layers + custom key mappings + window bindings + clipboard history + cheat sheet / HUD / keyboard map.
 
@@ -17,17 +17,21 @@ quickcaps/
 │  │   src/shell.rs           #   Tray + clipboard watcher + configuration hot reload
 │  │   src/server.rs          #   axum WebSocket IPC (/qxe /qxb /qxf)
 │  │   src/store.rs           #   SQLite: kv_storage + clipboard history
-│  └─ ck-ui/                  # UI → produces QuickCapsUI.exe (Tauri 2 + WebView2)
-│      web/                   #   Static frontend (preferences / cheat sheet / HUD / Toast / clipboard)
-│      capabilities/          #   Tauri permissions
-└─ tools/makeicons.js         # Generates icons (zero-dependency PNG/ICO encoder)
+│  └─ ck-ui/                  # UI → produces QuickCapsUI.exe (native NSH, pure Rust: no WebView2, no QuickJS)
+│      src/ipc.rs             #   WebSocket client (tokio thread) + the UI's request log
+│      src/windows/           #   One module per window (12) + preferences/ (General / Keymap / Schemes / Advanced / App Rules / About)
+│      theme.json             #   Design tokens (shadcn cssVars, light + dark, from the legacy palette)
+│      nsh.json               #   NSH app manifest (id / icon / theme / root component / window capabilities)
+│      res/                   #   Version info + application manifest (embedded by build.rs via rc.exe)
+│      assets/fonts/          #   Embedded fonts: quickcaps-funkey (body), Source Code Pro (monospace)
+└─ tools/                     # makeicons.js generates icons (zero-dependency PNG/ICO encoder); win32-dib.ps1 converts clipboard DIBs
 ```
 
 ## 0. Download and Install
 
 - [GitHub Releases](https://github.com/bamboostrip/quickcaps/releases/latest) provides the Windows installer `QuickCaps-1.0.0-setup.exe` and `SHA256SUMS.txt`.
 - The installer is per-user under `%LOCALAPPDATA%\Programs\QuickCaps` and does not require administrator privileges. After launch, configuration lives in `%APPDATA%\QuickCaps\`.
-- Requirements: Windows 10/11 and the WebView2 Runtime. If WebView2 is missing, setup runs the bundled official Microsoft bootstrapper.
+- Requirements: Windows 10 1809+ / Windows 11 x64 (what NSH needs); the UI is native, so no WebView2 Runtime is required.
 
 ## 1. Build
 
@@ -43,9 +47,9 @@ cargo build --release
 #   target\release\QuickCapsUI.exe   ← UI
 ```
 
-> Requirements: Rust 1.77+ with the MSVC toolchain, Windows 10/11, and the WebView2 Runtime.
-> Node/pnpm are not required: the frontend is made up of static assets and `cargo build` embeds them directly in `QuickCapsUI.exe`.
-> Unit tests: `cargo test --workspace` (currently 62 Rust `#[test]` functions); see [tests/README.en.md](tests/README.en.md) for the full test inventory.
+> Requirements: Rust 1.97+ with the MSVC toolchain (the MSRV of NSH 0.12) and Windows 10 1809+ / Windows 11.
+> Node/pnpm and WebView2 are not required: the UI is native NSH pure Rust and `cargo build` compiles it straight into `QuickCapsUI.exe` (fonts included).
+> Unit tests: `cargo test --workspace` (currently 157 Rust `#[test]`s: ck-core 39 + ck-engine 23 + ck-ui 95, the UI layer driven headless by nsh_testing); see [tests/README.en.md](tests/README.en.md) for the full test inventory.
 > Building the installer also requires NSIS 3.x: put `makensis.exe` on `PATH` or point the `MAKENSIS` environment variable at it. The GitHub Actions Release workflow runs the tests, builds the installer, and publishes the release artifacts automatically.
 
 ## 2. Run
@@ -160,37 +164,31 @@ On first run, the 78 default bindings from `quickcaps_1.0.windows.jsonc` are wri
 | `;` | Toggle CapsLock capitalization | `e` | Edit keymap |
 | `f1 / f2 / f3` | Cheat sheet / Preferences / Command Pad | `space` | Ctrl while held, space when tapped |
 
-## 5. UI (Design System)
+## 5. UI (native NSH, pure Rust)
 
-The UI uses **Bulma + Buefy**, the `quickcaps-funkey` font, and Material Design Icons.
-The complete design system lives in (`crates/ck-ui/web/theme/`):
+The UI is written in **NSH (Native Shell)** as pure Rust: no HTML / CSS / JS and no WebView2. All 12 windows are NSH components
+(`crates/ck-ui/src/windows/`) that the engine opens, closes, shows, and hides over WebSocket events (`/qxf/window/action`, `/qxf/locale`, …).
 
-```
-theme/quickcaps.css                              727 KB  Bulma+Buefy+theme tokens+font declarations
-theme/materialdesignicons-webfont.*.woff2       394 KB  MDI icons
-theme/quickcaps-funkey.regular.*.ttf             4.5 KB  Body font
-theme/SourceCodePro-VariableFont_wght.*.ttf     204 KB  Monospace font
-theme/quickcaps-icons.*.svg                        16 KB  Icon sprite
-```
+- **Design tokens**: `crates/ck-ui/theme.json` (shadcn `cssVars` format); the light and dark palettes come from the legacy web UI:
 
-Theme tokens (`:root`, dark by default; `html[data-theme=light]` for light):
+  ```
+  theme   primary #0e72b4 · success #16833c · warning #947600 · danger #db002c · radius 6px
+          font-sans "capslox, Segoe UI, Microsoft YaHei UI, sans-serif" · font-mono "Source Code Pro, Cascadia Mono, Consolas, …"
+  light   background #ffffff · foreground #303030 · border #efefef · text-mute #707070 · code-background #f5f5f5
+  dark    background #111111 · foreground #e8e8e8 · border #424242 · text-mute #949494 · code-background #343434
+  ```
 
-```css
---primary:#0e72b4  --success:#16833c  --danger:#db002c  --warning:#947600
---background:#111  --background-2:#191919  --border:#424242  --border-light:#343434
---text:#e8e8e8     --text-mute:#949494    --text-strong:#fff  --code-background:#343434
-```
+  Switching appearance at runtime goes through NSH's appearance API (`set_color_scheme`): the Theme setting
+  (light / dark / follow system) repaints the `AdaptiveColor` styles together with the title bar.
+- **Window kinds** (NSH `WindowKind`): HUD / Toast / which-key are transparent, taskbar-less, non-activating, click-through `Overlay`s;
+  cheat sheet / clipboard history / keyboard map are `Panel`s shown without activating; the command pad is a frameless `Popup`
+  (Escape closes it, losing focus does not); About is a `Dialog`; preferences / edit keymap / app rules / IPC debug are `Normal`.
+- **Fonts**: the two legacy fonts are compiled into the exe and registered with NSH at startup (`register_font`): the body font
+  `quickcaps-funkey` (its internal family name is `capslox`; Latin and digits only, CJK and other glyphs come from Segoe UI /
+  Microsoft YaHei UI later in the stack) and the monospace Source Code Pro (variable font).
+- Developer notes (the NSH 0.12 API, pitfalls, and runtime-verified findings) live in [docs/NSH_API_NOTES.md](docs/NSH_API_NOTES.md).
 
-Preferences skeleton (`preferences.css`):
-
-```css
-.layout__side { position:fixed; top:0; left:0; width:220px; padding:1.5rem .75rem;
-                border-right:1px solid var(--border-light) }
-.layout__main { position:absolute; top:0; left:220px; right:0; height:100vh;
-                padding:1.5rem; overflow:auto }
-```
-
-Window inventory (√ = implemented):
+Window inventory (√ = migrated to NSH):
 
 | Window | Status |
 |---|---|
@@ -206,12 +204,12 @@ Window inventory (√ = implemented):
 
 ```powershell
 installer\build.ps1          # Release build → package schemes/instructions → makensis
-dist\QuickCaps-1.0.0-setup.exe # Artifact (about 4.3 MB)
+dist\QuickCaps-1.0.0-setup.exe # Artifact (about 5.2 MB)
 ```
 
 - Per-user installation to `%LOCALAPPDATA%\Programs\QuickCaps`; no UAC prompt
 - Components: Start Menu shortcut / Desktop shortcut / Start at Login (unchecked by default for silent `/S` installations)
-- WebView2: if it is not detected, Microsoft's official bootstrapper runs silently
+- No WebView2 bootstrapper is shipped any more (the UI is native); `QuickCapsUI.exe` is about 11.1 MB (release: opt-level=s + LTO + strip)
 - Uninstall: removes files + shortcuts + registry entries; asks separately about user data (a silent uninstall keeps it)
 - NSIS 3.x is required. `installer\build.ps1` checks `MAKENSIS`, then `makensis.exe` on `PATH`, then the legacy layout at `tools\nsis\Bin\makensis.exe` one level above the repository
 - Pushing a `v*` tag triggers the GitHub Actions Release workflow to run tests, build the installer, and publish the installer plus `SHA256SUMS.txt`
@@ -236,4 +234,4 @@ Multiple schemes merge layers by `id`, while `custom_modifiers` and `vars` are o
 
 ## 8. License
 
-This project is licensed under the [MIT License](LICENSE). The bundled Microsoft WebView2 bootstrapper and third-party frontend assets remain subject to their respective licenses.
+This project is licensed under the [MIT License](LICENSE). The UI framework [NSH (Native Shell)](https://github.com/longbridge/nsh) is Apache-2.0.

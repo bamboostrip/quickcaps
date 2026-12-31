@@ -28,4 +28,4 @@ QuickCaps Usage Guide
    Uninstalling asks whether to delete user data in %APPDATA%\QuickCaps as well.
 
 5. System requirements
-   Windows 10/11 x64; requires the WebView2 runtime (the installer detects and installs it automatically).
+   Windows 10 1809+ / Windows 11 x64 (the UI is native; no WebView2 runtime is needed).

@@ -28,4 +28,4 @@
   卸载时会问要不要一起删掉 %APPDATA%\QuickCaps 里的用户数据。
 
 五、系统要求
-  Windows 10/11 x64，需要 WebView2 运行时（安装包会自动检测并安装）。
+  Windows 10 1809+ / Windows 11 x64（界面是原生程序，不需要 WebView2 运行时）。

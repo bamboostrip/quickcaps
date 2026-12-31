@@ -366,7 +366,7 @@ mod tests {
         assert!(!texts.contains("未连接"), "{texts}");
         drop(app);
 
-        // 2. 关于页：界面一行是 NSH，不再是 Tauri
+    // 2. 关于页：界面一行是 NSH
         let mut app = mount((loaded_prefs(), Some("about"), None));
         app.wait_for("切换明/暗主题").expect("关于页按钮");
         let texts = app.screen().texts().join(" | ");

@@ -62,8 +62,12 @@ pub fn apply(locale: &'static str) -> bool {
     if changed {
         log::info!("界面语言切换: {locale}");
     }
-    // 信号每次都写一次：值相同不会通知，无副作用
-    signal().set(LocaleState(locale));
+    // 只在真的变了时写：这是 `global` 信号（`SignalEquals::Never`），每次写都会通知、同步重跑所有读它的
+    // 组件——就算值相同。而 `Signal::update` 的闭包运行期间节点里没有值（NSH `take_signal_value`），
+    // 此时若在别的信号的 update 里写它，重跑的读者会撞上「a signal always holds a value」。
+    if changed {
+        signal().set(LocaleState(locale));
+    }
     changed
 }
 

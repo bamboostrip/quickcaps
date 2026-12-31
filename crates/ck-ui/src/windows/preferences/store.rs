@@ -315,8 +315,11 @@ pub async fn load_all(state: Signal<PrefsState>) -> Result<(), String> {
                     status,
                     settings,
                 );
-                s.apply_env_locale();
             });
+            // 语言信号写在 update 之外：`Signal::update` 的闭包运行期间节点里没有值（NSH `take_signal_value`
+            // → `UpdateGuard` 放回），在闭包里写语言信号会同步重跑读 state 的组件（键位页的层表），撞上
+            // 「a signal always holds a value」（修复前每次 load_all 都记一条 ERROR）。
+            state.with_untracked(|s| s.apply_env_locale());
             if theme_changed && !keep_launch_theme() {
                 theme::apply(state.get_untracked().theme());
             }

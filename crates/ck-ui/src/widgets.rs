@@ -18,7 +18,8 @@ use nsh_core::prelude::color as resolve_color;
 
 use crate::{locale, windows};
 
-/// 旧版 `.mono` 的字体：Source Code Pro → Cascadia Mono → Consolas。NSH 的 `font_family` 只能给一个字体族，
+/// 旧版 `.mono` 的字体栈：Source Code Pro（内嵌，启动时 [`crate::register_fonts`] 注册）→ Cascadia Mono → Consolas。
+/// Windows 后端按逗号拆 `font_family` 的栈、用第一个装了的（`nsh-platform-windows/src/text.rs::family_names`），
 /// 主题没设 `font-mono` 就用 Windows 自带的等宽 Consolas。
 pub fn mono_family() -> SharedString {
     theme()

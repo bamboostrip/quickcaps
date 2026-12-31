@@ -1,6 +1,6 @@
 > Language: 中文 | [English](README.en.md)
 
-# 快键 QuickCaps（Rust + Tauri 2）
+# 快键 QuickCaps（Rust + [NSH](https://nsh.dev)）
 
 **快键 QuickCaps** 是 Windows 键盘增强工具：**CapsLock 作为修饰键** + 层 + 自定义键位 + 窗口绑定 + 剪贴板历史 + 速查表 / HUD / 键盘图。
 
@@ -17,17 +17,21 @@ quickcaps/
 │  │   src/shell.rs           #   托盘 + 剪贴板监听 + 配置热重载
 │  │   src/server.rs          #   axum WebSocket IPC（/qxe /qxb /qxf）
 │  │   src/store.rs           #   SQLite：kv_storage + 剪贴板历史
-│  └─ ck-ui/                  # 界面 → 产出 QuickCapsUI.exe（Tauri 2 + WebView2）
-│      web/                   #   静态前端（偏好设置 / 速查表 / HUD / Toast / 剪贴板）
-│      capabilities/          #   Tauri 权限
-└─ tools/makeicons.js         # 生成图标（零依赖 PNG/ICO 编码）
+│  └─ ck-ui/                  # 界面 → 产出 QuickCapsUI.exe（NSH 纯 Rust：无 WebView2、无 QuickJS）
+│      src/ipc.rs             #   WebSocket 客户端（tokio 线程）+ 界面进程请求流水
+│      src/windows/           #   12 个窗口一个模块一个 + preferences/（设置 / 键位 / 方案 / 高级 / 应用规则 / 关于）
+│      theme.json             #   设计 token（shadcn cssVars，浅 / 深两套，取自旧版配色）
+│      nsh.json               #   NSH 应用清单（id / 图标 / 主题 / 根组件 / 窗口能力）
+│      res/                   #   版本信息 + 应用清单（build.rs 用 rc.exe 嵌进 exe）
+│      assets/fonts/          #   内嵌字体：quickcaps-funkey（正文）、Source Code Pro（等宽）
+└─ tools/                     # makeicons.js 生成图标（零依赖 PNG/ICO 编码）；win32-dib.ps1 剪贴板 DIB 转换
 ```
 
 ## 0. 下载与安装
 
 - [GitHub Releases](https://github.com/bamboostrip/quickcaps/releases/latest) 提供 Windows 安装包 `QuickCaps-1.0.0-setup.exe` 和 `SHA256SUMS.txt`。
 - 安装包按用户安装到 `%LOCALAPPDATA%\Programs\QuickCaps`，无需管理员权限；运行后的配置位于 `%APPDATA%\QuickCaps\`。
-- 系统要求：Windows 10/11、WebView2 Runtime；缺少 WebView2 时，安装器会调用随包的微软官方引导器。
+- 系统要求：Windows 10 1809+ / Windows 11 x64（NSH 的要求）；界面是原生程序，不需要 WebView2 Runtime。
 
 ## 1. 构建
 
@@ -43,9 +47,9 @@ cargo build --release
 #   target\release\QuickCapsUI.exe   ← 界面
 ```
 
-> 依赖：Rust 1.77+（MSVC 工具链）、Windows 10/11、WebView2 Runtime。
-> 不需要 Node/pnpm：前端是静态资源，`cargo build` 直接内嵌进 `QuickCapsUI.exe`。
-> 单元测试：`cargo test --workspace`（当前 62 个 Rust `#[test]` 函数）；完整测试清单见 [tests/README.md](tests/README.md)。
+> 依赖：Rust 1.97+（MSVC 工具链；NSH 0.12 的 MSRV）、Windows 10 1809+ / Windows 11。
+> 不需要 Node/pnpm，也不需要 WebView2：界面是 NSH 纯 Rust，`cargo build` 直接编译进 `QuickCapsUI.exe`（字体也内嵌）。
+> 单元测试：`cargo test --workspace`（当前 157 个 Rust `#[test]`：ck-core 39 + ck-engine 23 + ck-ui 95，其中界面层用 nsh_testing headless 驱动）；完整测试清单见 [tests/README.md](tests/README.md)。
 > 安装包构建还需要 NSIS 3.x：`makensis.exe` 在 `PATH` 中，或通过 `MAKENSIS` 环境变量指定。GitHub Actions 的 Release 工作流会自动测试、构建并发布安装包。
 
 ## 2. 运行
@@ -159,37 +163,30 @@ cargo run -p ck-ui              # 界面（引擎已在跑的前提下；会自�
 | `;` | 切换 CapsLock 大写 | `e` | 编辑键位 |
 | `f1 / f2 / f3` | 速查表 / 偏好设置 / 命令面板 | `space` | 按住当 Ctrl，轻按是空格 |
 
-## 5. 界面（设计系统）
+## 5. 界面（NSH，纯 Rust）
 
-界面用 **Bulma + Buefy**、`quickcaps-funkey` 字体、Material Design Icons：
-设计系统整套放在（`crates/ck-ui/web/theme/`）：
+界面用 **NSH（Native Shell）** 以纯 Rust 写成：没有 HTML / CSS / JS，也没有 WebView2。12 个窗口都是 NSH 组件
+（`crates/ck-ui/src/windows/`），由引擎经 WebSocket 事件（`/qxf/window/action`、`/qxf/locale`…）开 / 关 / 显隐。
 
-```
-theme/quickcaps.css                              727 KB  Bulma+Buefy+主题 token+字体声明
-theme/materialdesignicons-webfont.*.woff2       394 KB  MDI 图标
-theme/quickcaps-funkey.regular.*.ttf             4.5 KB  正文字体
-theme/SourceCodePro-VariableFont_wght.*.ttf     204 KB  等宽字体
-theme/quickcaps-icons.*.svg                        16 KB  图标 sprite
-```
+- **设计 token**：`crates/ck-ui/theme.json`（shadcn `cssVars` 格式），浅 / 深两套颜色取自旧版 web 界面的配色：
 
-主题 token（`:root`，深色为默认，`html[data-theme=light]` 为浅色）：
+  ```
+  theme   primary #0e72b4 · success #16833c · warning #947600 · danger #db002c · radius 6px
+          font-sans "capslox, Segoe UI, Microsoft YaHei UI, sans-serif" · font-mono "Source Code Pro, Cascadia Mono, Consolas, …"
+  light   background #ffffff · foreground #303030 · border #efefef · text-mute #707070 · code-background #f5f5f5
+  dark    background #111111 · foreground #e8e8e8 · border #424242 · text-mute #949494 · code-background #343434
+  ```
 
-```css
---primary:#0e72b4  --success:#16833c  --danger:#db002c  --warning:#947600
---background:#111  --background-2:#191919  --border:#424242  --border-light:#343434
---text:#e8e8e8     --text-mute:#949494    --text-strong:#fff  --code-background:#343434
-```
+  运行时切换外观走 NSH 的 appearance API（`set_color_scheme`）：偏好设置里的「主题」选浅色 / 深色 / 跟随系统，
+  `AdaptiveColor` 与标题栏一起重绘。
+- **窗口种类**（NSH `WindowKind`）：HUD / Toast / which-key 是透明、不进任务栏、不可激活、鼠标穿透的 `Overlay`；
+  速查表 / 剪贴板历史 / 键盘图是显示时不激活的 `Panel`；命令面板是无边框 `Popup`（Escape 关，失焦不关）；
+  关于是 `Dialog`；偏好设置 / 编辑键位 / 应用规则 / IPC 调试是 `Normal`。
+- **字体**：旧版的两款字体编译进 exe，启动时注册给 NSH（`register_font`）：正文 `quickcaps-funkey`（字体内部族名
+  `capslox`，只有拉丁 / 数字，中文等字形由字体栈里的 Segoe UI / Microsoft YaHei UI 补），等宽 Source Code Pro（可变字体）。
+- 开发者笔记（NSH 0.12 的 API、踩过的坑、运行时验证过的结论）见 [docs/NSH_API_NOTES.md](docs/NSH_API_NOTES.md)。
 
-偏好设置骨架（`preferences.css`）：
-
-```css
-.layout__side { position:fixed; top:0; left:0; width:220px; padding:1.5rem .75rem;
-                border-right:1px solid var(--border-light) }
-.layout__main { position:absolute; top:0; left:220px; right:0; height:100vh;
-                padding:1.5rem; overflow:auto }
-```
-
-窗口清单（√ = 已实现）：
+窗口清单（√ = 已迁移到 NSH）：
 
 | 窗口 | 状态 |
 |---|---|
@@ -205,12 +202,12 @@ theme/quickcaps-icons.*.svg                        16 KB  图标 sprite
 
 ```powershell
 installer\build.ps1          # release 构建 → 打包 schemes/说明 → makensis
-dist\QuickCaps-1.0.0-setup.exe # 产物（约 4.3 MB）
+dist\QuickCaps-1.0.0-setup.exe # 产物（约 5.2 MB）
 ```
 
 - 按用户安装到 `%LOCALAPPDATA%\Programs\QuickCaps`，不弹 UAC
 - 组件：开始菜单快捷方式 / 桌面快捷方式 / 开机自启（`/S` 静默安装时默认不勾）
-- WebView2：检测不到就静默跑微软官方引导器
+- 不再随包 WebView2 引导器（界面是原生程序）；`QuickCapsUI.exe` 约 11.1 MB（release：opt-level=s + LTO + strip）
 - 卸载：删文件+快捷方式+注册表，用户数据单独询问（静默卸载保留）
 - 需要 NSIS 3.x；`installer\build.ps1` 依次查找 `MAKENSIS`、`PATH` 中的 `makensis.exe`，以及旧布局的上一级 `tools\nsis\Bin\makensis.exe`
 - 推送 `v*` 标签后，GitHub Actions 的 Release 工作流会运行测试、构建安装包，并发布安装包与 `SHA256SUMS.txt`
@@ -234,4 +231,4 @@ dist\QuickCaps-1.0.0-setup.exe # 产物（约 4.3 MB）
 
 ## 8. 许可证
 
-本项目采用 [MIT License](LICENSE)。随包附带的 Microsoft WebView2 引导器及第三方前端资源遵循各自许可。
+本项目采用 [MIT License](LICENSE)。界面框架 [NSH（Native Shell）](https://github.com/longbridge/nsh) 采用 Apache-2.0。

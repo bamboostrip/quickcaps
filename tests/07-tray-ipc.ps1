@@ -177,39 +177,28 @@ try {
     Assert-True ([TrayIpc.Native]::FindWindowW('#32768', $NUL) -eq [IntPtr]::Zero) '点菜单外面菜单自动收起'
     Write-TestResult '菜单失焦收起' $true
 
-    # ── 4. UI 的 IPC 调试窗口 ──
-    Start-TestUI 'ipc-debug' -WithCdp
-    $title = Cdp "document.querySelector('.ipc__title')?.textContent?.trim()" 'ipc-debug'
-    Assert-Equal $title 'IPC 调试' '调试窗口标题'
-    $logged = Cdp "window.__CK_IPC_LOG__.length" 'ipc-debug'
-    Assert-True ([int]$logged -ge 1) "界面进程已记录 $logged 条请求"
-    Write-TestResult 'IPC 调试窗口' $true "logged=$logged"
+    # ── 4. UI 的 IPC 调试窗口（NSH 纯 Rust：没有 DOM 可查，看窗口 + ui.log + 引擎侧流水） ──
+    $p = Start-TestUI 'ipc-debug'
+    try {
+        $win = Assert-UiWindow -Title 'IPC 调试' -MinWidth 1080 -MinHeight 720 -Process $p
+        Assert-UiLog -Pattern '窗口已创建: ipc-debug \(' -Message '调试窗口开窗日志'
+        Assert-UiLog -Pattern '已连接到引擎' -Message '界面连上了引擎'
+        Write-TestResult 'IPC 调试窗口' $true "$($win.Width)x$($win.Height)"
 
-    # 手动发一条请求
-    Cdp "document.querySelector('#ipc_path').value='/qxe/environment'; document.querySelector('#ipc_body').value='null'; document.querySelector('#ipc_send').click(); 'sent'" 'ipc-debug' | Out-Null
-    Start-Sleep -Milliseconds 1200
-    $result = Cdp "document.querySelector('#ipc_result').textContent" 'ipc-debug'
-    Assert-Contains $result 'app_version' "手动请求结果（$($result.Length) 字符）"
-    $rows = Cdp "document.querySelectorAll('#ipc_rows .ipc-row').length" 'ipc-debug'
-    Assert-True ([int]$rows -ge 1) "流水列表渲染了 $rows 行"
-    Write-TestResult 'IPC 手动发送' $true "rows=$rows"
-
-    # 引擎侧能看到界面进程发来的 WS 请求
-    $after = Get-Ipc '/qxe/debug/ipc-log?limit=100'
-    $uiHit = @($after.data.items | Where-Object { $_.transport -eq 'ws' -and $_.path -eq '/qxe/environment' }).Count
-    Assert-True ($uiHit -ge 1) "引擎记录了界面进程的 WS 请求（$uiHit）"
-    Write-TestResult '双向流水' $true "ws 命中 $uiHit"
-
-    # 事件推送页签：重载配置 → /qxf/config/reloaded
-    Post-Ipc '/qxe/config/reload' | Out-Null
-    Start-Sleep -Milliseconds 800
-    $evts = Cdp "window.__CK_IPC_EVENTS__.length" 'ipc-debug'
-    Assert-True ([int]$evts -ge 1) "界面收到了 $evts 条 /qxf 推送"
-    Cdp "document.querySelectorAll('[data-ipc-tab]')[1].click(); 'ok'" 'ipc-debug' | Out-Null
-    Start-Sleep -Milliseconds 400
-    $evtText = Cdp "document.getElementById('ipc_events').textContent" 'ipc-debug'
-    Assert-Contains $evtText '/qxf/config' '事件流渲染了 /qxf/config 事件'
-    Write-TestResult '事件推送面板' $true "events=$evts"
+        # 调试页自己每 2 秒轮询 /qxe/debug/ipc-log 与 /qxe/debug/socket-sessions（不进界面流水、不写 ui.log），
+        # 并为「端口」行拉一次 /qxe/environment：等几秒后引擎侧的流水里应有界面进程经 WS 发来的请求。
+        # DOM 时代的 window.__CK_IPC_LOG__.length、手动发请求（#ipc_send）、事件页签（#ipc_events）
+        # 都点不了了，去掉；/qxf/config/reloaded 的处理由 cargo test（store::apply_event / follow）覆盖。
+        Start-Sleep -Seconds 4
+        $after = Get-Ipc '/qxe/debug/ipc-log?limit=150'
+        $ws = @($after.data.items | Where-Object { $_.transport -eq 'ws' })
+        Assert-True ($ws.Count -ge 1) "引擎记录了界面进程的 WS 请求（$($ws.Count) 条）"
+        $uiHit = @($ws | Where-Object { $_.path -eq '/qxe/environment' }).Count
+        Assert-True ($uiHit -ge 1) "其中有界面进程的 /qxe/environment（$uiHit）"
+        Write-TestResult '双向流水' $true "ws=$($ws.Count) environment=$uiHit"
+    } finally {
+        Stop-TestUI $p
+    }
 } finally {
     if ($null -ne $prevAutoStart -and $script:Base) {
         try { Post-Ipc '/qxe/user-settings/set' @{ general = @{ is_start_at_login = $prevAutoStart } } | Out-Null } catch {}

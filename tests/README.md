@@ -2,7 +2,7 @@
 
 # QuickCaps 测试套件
 
-分三层验证：纯 Rust 单测 → 运行时功能测试 → UI/前端测试。所有运行时测试都会**备份并还原** `%APPDATA%\QuickCaps\keymap.jsonc`，结束后退出引擎，不会留下测试污染。
+分三层验证：纯 Rust 单测 → 运行时功能测试 → UI 窗口测试。所有运行时测试都会**备份并还原** `%APPDATA%\QuickCaps\keymap.jsonc`，结束后退出引擎，不会留下测试污染。界面是 NSH 纯 Rust 程序（`QuickCapsUI.exe`），没有 web view：按钮点击、输入框这类 DOM 级检查做不了，由 `cargo test` 里的 nsh_testing headless 测试覆盖（`crates/ck-ui/src/windows/**`）；脚本只看窗口（EnumWindows）、`logs\ui.log` 和前台窗口是否被抢。
 
 ## 跑全套
 
@@ -23,22 +23,21 @@ pwsh -NoProfile -File .\tests\03-recording.ps1
 
 | 脚本 | 层 | 验证内容 | 验收依据 |
 |---|---|---|---|
-| `01-unit.ps1` | Rust 单测（62 项） | `cargo test --workspace`：配置/键位/动作语义 + 剪贴板多格式快照编解码、DIB/HDROP/HBITMAP 转换、格式可还原性判定、第三方改写识别、历史快照去重与回退等 | 默认模板 `quickcaps_1.0.windows.jsonc`、showcase 模板、config/action 错误码常量 |
+| `01-unit.ps1` | Rust 单测（157 项：ck-core 39 + ck-engine 23 + ck-ui 95） | `cargo test --workspace`：配置/键位/动作语义 + 剪贴板多格式快照编解码、DIB/HDROP/HBITMAP 转换、格式可还原性判定、第三方改写识别、历史快照去重与回退等 | 默认模板 `quickcaps_1.0.windows.jsonc`、showcase 模板、config/action 错误码常量 |
 | `02-core.ps1` | 运行时 | CapsLock 别名键、cx-c 复制进剪贴板历史、cx-alt-1 窗口绑定、暂停/恢复、退出 | 默认 78 条绑定 + 托盘暂停行为 |
-| `03-recording.ps1` | 运行时 + UI | 录制 Ctrl+Shift+A、录制 CapsLock+H → `cx-h`、录制结果写入配置并热重载后按键生效；CDP 点击真实 UI 的开始/停止/写入按钮 | `/qxe/keyset/recording-*` 路由与 `/qxf/keyset/recording` 事件 |
+| `03-recording.ps1` | 运行时 | 录制 Ctrl+Shift+A、录制 CapsLock+H → `cx-h`、录制结果写入配置并热重载后按键生效（编辑键位窗口的按钮接线由 cargo test 覆盖） | `/qxe/keyset/recording-*` 路由与 `/qxf/keyset/recording` 事件 |
 | `04-clipboard-alt.ps1` | 运行时 | CapsLock+Alt+C/V 后不粘 Alt，cx-alt-c/v 命中槽位 2，粘贴后系统剪贴板保持原值 | release/restore modifiers 链 + 剪贴板事务还原 |
 | `05-config.ps1` | 运行时 | token 鉴权、坏配置不覆盖、合法配置热重载、append-item、精简后路由返回 NotFound、environment 的 paused 字段 | `/qxe/config/*` 契约与 token/origin 校验 |
-| `06-ui.ps1` | UI | 偏好设置渲染、精简后侧栏、暂停/退出按钮真的生效、主题切换写入 localStorage、高级页的 IPC 调试入口 | 设置页 CSS token 与精简需求 |
-| `07-tray-ipc.ps1` | 运行时 + UI | 托盘右键弹出原生菜单（class `#32768`）、菜单项数量、选中「打开偏好设置」真的派发、`/qxe/debug/socket-sessions` 与 `/qxe/debug/ipc-log` 有流水、IPC 调试窗口手动发请求并回显 | `crates/ck-engine/src/shell.rs`、`/qxe/debug/socket-sessions`、IPC 调试的 `ipc_rows` / `ipc_events` / `ipc_sessions` |
+| `06-ui.ps1` | UI | 12 个窗口逐个开：zh-CN 标题正确、外框尺寸不小于 `src/windows/mod.rs` 的内容尺寸、`ui.log` 有「窗口已创建」与「已连接到引擎」、浮层与 `activate:false` 的面板不抢前台 | `crates/ck-ui/src/windows/mod.rs` 的注册表（`WINDOWS` / `window_title`） |
+| `07-tray-ipc.ps1` | 运行时 + UI | 托盘右键弹出原生菜单（class `#32768`）、菜单项数量、选中「打开偏好设置」真的派发、`/qxe/debug/socket-sessions` 与 `/qxe/debug/ipc-log` 有流水、IPC 调试窗口能开且引擎侧记录了界面进程经 WS 发来的 `/qxe/environment` | `crates/ck-engine/src/shell.rs`、`/qxe/debug/socket-sessions`、`/qxe/debug/ipc-log` |
 | `08-key-symmetry.ps1` | 运行时 | 别名键按住时按未绑定键不卡键、`tap_hold` 轻按/长按在别名修饰下能正确结算、普通键透传 | `KeyboardEngine` 的 tap/hold 结算与 `on_miss: pass_to_os` 语义 |
 | `09-clipboard-robust.ps1` | 运行时 | 真 CF_DIB 图片进历史、缩略图按设置（320×200）而不是硬编码 160×120、删条目连带删图片文件、历史粘贴后原系统剪贴板还原、剪贴板所有者卡死时托盘不被拖死 | 格式快照 + 图片缩略图；Win32 延迟渲染（WM_RENDERFORMAT）行为 |
 | `11-clipboard-transaction.ps1` | 运行时 | 独立 APPDATA 下验证复制/剪切/粘贴/纯文本粘贴/历史点击：前台窗口收到内容；原系统剪贴板的 Unicode+ANSI+DIB+注册格式逐字节还原；并发第三方复制被保留且不被回声污染；历史无回声且后续外部复制正常采集 | `clipboard::transact`、`sysclip` 多格式快照、后台采集序列号去重 |
 
 ## 前提
 
-- Windows + Rust 1.77+、Node（仅 UI 测试用 CDP）、WebView2。
+- Windows 10 1809+ / Windows 11 x64 + Rust 1.97+（NSH 0.12 的 MSRV）；不需要 Node，也不需要 WebView2。
 - 先 `cargo build --workspace` 生成 `target\debug\QuickCaps.exe` 和 `QuickCapsUI.exe`；`run-all.ps1` 默认会构建。
-- UI 测试用 9333 端口做 WebView2 CDP；如果被占用，改 `common.ps1` 里的 `$script:CdpPort`。
 
 ## 注意
 

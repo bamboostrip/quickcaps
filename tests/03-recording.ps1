@@ -1,4 +1,4 @@
-# 热键录制：IPC 路径 + 真实 UI 路径 + 写入配置后按键生效
+# 热键录制：IPC 路径 + 录制结果写入配置后按键生效
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 $original = Backup-Config
@@ -35,23 +35,11 @@ try {
     Restore-Config $original
     Start-Sleep -Milliseconds 800
 
-    # --- 3. 真实 UI 路径（CDP 点击按钮）---
-    Start-TestUI 'edit-keymap' -WithCdp
-    Cdp "document.querySelector('#start').click(); 'started'" 'edit-keymap' | Out-Null
-    Start-Sleep -Milliseconds 300
-    Chord @(0x11, 0x10) 0x42                      # Ctrl+Shift+B
-    Start-Sleep -Milliseconds 300
-    $shown = Cdp "document.querySelector('#keys').textContent" 'edit-keymap'
-    Assert-Equal $shown 'ctrl-shift-b' 'UI 实时显示录制结果'
-    Write-TestResult 'UI 录制实时显示' $true "=> $shown"
-
-    Cdp "document.querySelector('#stop').click(); document.querySelector('#seq').value='down*2'; document.querySelector('#apply').click(); 'applied'" 'edit-keymap' | Out-Null
-    Start-Sleep -Seconds 1
-    Assert-Contains (Get-Content $script:ConfigPath -Raw) 'ctrl-shift-b' 'UI 写入配置'
-    Chord @(0x11, 0x10) 0x42
-    Start-Sleep -Milliseconds 500
-    Assert-True ((LogHits '动作派发: send_key_sequence') -ge 1) 'UI 写入的绑定生效'
-    Write-TestResult 'UI 写入配置并生效' $true
+    # --- 3. 「真实 UI 路径」已去掉 ---
+    # Tauri 时代这里用 CDP 点编辑键位窗口的 开始 / 停止 / 写入 按钮来录制；界面换成 NSH 纯 Rust 后没有
+    # web view，点不了 DOM。录制本身走引擎的全局键盘钩子（上面的 IPC 路径已用注入的按键验证），
+    # 编辑键位窗口的录制按钮接线由 cargo test 覆盖（crates/ck-ui/src/windows/edit_keymap.rs），
+    # 窗口能开由 06-ui.ps1 验证。
 } finally {
     Restore-Config $original
     Stop-TestEngine

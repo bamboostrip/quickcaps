@@ -7,6 +7,7 @@
 //!
 //! 纯逻辑（行解析、请求体组装 / 校验）不依赖 NSH，可以单测。
 use nsh_core::prelude::*;
+use nsh_core::element::linked_signal;
 use serde_json::{Value, json};
 
 use crate::widgets;
@@ -268,22 +269,12 @@ fn field(control: AnyElement, help: Option<AnyElement>) -> AnyElement {
 /// 「新增规则」卡：作用对象 / 层级 / 应用（+ 键位模式下 键位 / 动作）+ 添加规则。
 fn form_card() -> AnyElement {
     let mode = signal(RuleMode::Layer);
-    let layer_names = {
-        let store = store::state();
-        move || store.with(|s| layer_names(&s.config))
-    };
-    let layer = signal(String::new());
-    {
-        // 层名列表变了（配置重载）：选中值不在其中就退回第一个
-        let layer = layer.clone();
-        let names = layer_names.clone();
-        effect(move || {
-            let names = names();
-            if !names.contains(&layer.get_untracked()) {
-                layer.set(names.first().cloned().unwrap_or_default());
-            }
-        });
-    }
+    // 层名列表（memo：只有列表真的变了才通知；状态里每秒一拍的 tick 改的是别的字段，不算变化）
+    let layer_names = computed(|| store::state().with(|s| layer_names(&s.config)));
+    // 选中的层跟列表走：列表变了（配置重载）就退回第一个，用户选的值保留到那时——旧版每次重画表单
+    // 也是默认第一项。用 `linked_signal`（NSH 给「effect 里写信号」的替代品，0.12.0 不在 prelude 里）；
+    // 之前是 effect 里 `layer.set(..)`，NSH 调试构建会警告 a signal was written in an effect。
+    let layer = linked_signal(move || layer_names.get().first().cloned().unwrap_or_default());
     let apps = signal(String::new());
     let keys = signal(String::new());
     let action = signal(String::new());
@@ -300,15 +291,9 @@ fn form_card() -> AnyElement {
         move |value| mode.set(RuleMode::parse(value)),
     );
     let layer_pick = settings::select_named(
-        layer_names.clone(),
-        {
-            let layer = layer.clone();
-            move || layer.get()
-        },
-        {
-            let layer = layer.clone();
-            move |value: &str| layer.set(value.to_owned())
-        },
+        move || layer_names.get(),
+        move || layer.get(),
+        move |value: &str| layer.set(value.to_owned()),
     );
     let apps_field = settings::text_field(
         {

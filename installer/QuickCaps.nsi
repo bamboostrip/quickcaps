@@ -18,7 +18,6 @@ SetCompressorDictSize 64
 !define APP_UI_EXE      "QuickCapsUI.exe"
 !define APP_KEY         "Software\QuickCaps"
 !define UNINST_KEY      "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
-!define WEBVIEW2_GUID   "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 Var UsageFile
 
@@ -92,8 +91,6 @@ LangString SEC_DESKTOP           ${LANG_SIMPCHINESE} "桌面快捷方式"
 LangString SEC_DESKTOP           ${LANG_ENGLISH}     "Desktop Shortcut"
 LangString SEC_AUTOSTART         ${LANG_SIMPCHINESE} "开机自动启动"
 LangString SEC_AUTOSTART         ${LANG_ENGLISH}     "Start at Login"
-LangString SEC_WEBVIEW2          ${LANG_SIMPCHINESE} "WebView2 运行时（界面需要）"
-LangString SEC_WEBVIEW2          ${LANG_ENGLISH}     "WebView2 Runtime (required for UI)"
 LangString DESC_SEC_MAIN         ${LANG_SIMPCHINESE} "快键 QuickCaps：引擎（QuickCaps.exe）与界面（QuickCapsUI.exe），必需。"
 LangString DESC_SEC_MAIN         ${LANG_ENGLISH}     "QuickCaps: the engine (QuickCaps.exe) and UI (QuickCapsUI.exe); required."
 LangString DESC_SEC_START_MENU   ${LANG_SIMPCHINESE} "在开始菜单创建快捷方式和卸载入口。"
@@ -102,12 +99,6 @@ LangString DESC_SEC_DESKTOP      ${LANG_SIMPCHINESE} "在桌面创建快捷方�
 LangString DESC_SEC_DESKTOP      ${LANG_ENGLISH}     "Create a desktop shortcut."
 LangString DESC_SEC_AUTOSTART    ${LANG_SIMPCHINESE} "Windows 启动时自动运行（写入 HKCU Run，可在设置里关闭）。"
 LangString DESC_SEC_AUTOSTART    ${LANG_ENGLISH}     "Run automatically at Windows startup (writes HKCU Run; can be disabled in Preferences)."
-LangString DESC_SEC_WEBVIEW2     ${LANG_SIMPCHINESE} "界面基于 WebView2，系统缺少时会安装微软官方运行时。"
-LangString DESC_SEC_WEBVIEW2     ${LANG_ENGLISH}     "The UI requires WebView2; Microsoft's official runtime is installed when it is missing."
-LangString WEBVIEW2_MISSING      ${LANG_SIMPCHINESE} "未检测到 WebView2 运行时，正在安装…"
-LangString WEBVIEW2_MISSING      ${LANG_ENGLISH}     "WebView2 runtime not detected; installing..."
-LangString WEBVIEW2_FOUND        ${LANG_SIMPCHINESE} "已检测到 WebView2 运行时: "
-LangString WEBVIEW2_FOUND        ${LANG_ENGLISH}     "WebView2 runtime detected: "
 LangString UNINSTALL_SHORTCUT    ${LANG_SIMPCHINESE} "卸载 ${APP_NAME}"
 LangString UNINSTALL_SHORTCUT    ${LANG_ENGLISH}     "Uninstall ${APP_NAME}"
 LangString UNINSTALL_USER_DATA   ${LANG_SIMPCHINESE} "是否同时删除用户数据（配置、剪贴板历史、日志）？$\n$APPDATA\${APP_NAME}"
@@ -173,30 +164,11 @@ Section "$(SEC_AUTOSTART)" SecAutostart
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_NAME}" '"$INSTDIR\${APP_EXE}" --autostart'
 SectionEnd
 
-Section "$(SEC_WEBVIEW2)" SecWebView2
-  ; 已装就跳过；没装则静默安装微软官方引导器
-  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
-  ${If} $0 == ""
-    ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_GUID}" "pv"
-  ${EndIf}
-  ${If} $0 == ""
-    DetailPrint "$(WEBVIEW2_MISSING)"
-    SetOutPath "$TEMP\QuickCapsSetup"
-    File "webview2\MicrosoftEdgeWebview2Setup.exe"
-    ExecWait '"$TEMP\QuickCapsSetup\MicrosoftEdgeWebview2Setup.exe" /silent /install'
-    Delete "$TEMP\QuickCapsSetup\MicrosoftEdgeWebview2Setup.exe"
-    RMDir "$TEMP\QuickCapsSetup"
-  ${Else}
-    DetailPrint "$(WEBVIEW2_FOUND)$0"
-  ${EndIf}
-SectionEnd
-
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain}      "$(DESC_SEC_MAIN)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "$(DESC_SEC_START_MENU)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop}   "$(DESC_SEC_DESKTOP)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} "$(DESC_SEC_AUTOSTART)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecWebView2}  "$(DESC_SEC_WEBVIEW2)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ───────────── 卸载 ─────────────

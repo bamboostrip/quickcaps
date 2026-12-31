@@ -9,7 +9,9 @@
       "warning": "#947600",
       "danger": "#db002c",
       "info": "#0e72b4",
-      "ring": "#0e72b4"
+      "ring": "#0e72b4",
+      "font-sans": "capslox, Segoe UI, Microsoft YaHei UI, sans-serif",
+      "font-mono": "Source Code Pro, Cascadia Mono, Consolas, Microsoft YaHei UI, monospace"
     },
     "light": {
       "background": "#ffffff",

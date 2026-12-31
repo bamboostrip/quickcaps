@@ -4,9 +4,10 @@
 //! - [`run`]：初始化日志 → 起 IPC 线程 → `nsh_platform_windows::run_app`（在 Windows 上永不返回）
 //! - [`App`]：根组件，一个看不见的宿主（NSH 窗口模型 v2：根不声明窗口，宿主窗口永不显示）。
 //!   负责设置退出模式（没窗口也常驻）、在引擎线程上消费引擎事件、打开启动窗口
-//! - [`ipc`]：WebSocket 客户端（tokio 独立线程，移植自旧 Tauri 版的 IpcState / connect_loop）
+//! - [`ipc`]：WebSocket 客户端（tokio 独立线程，移植自旧版的 IpcState / connect_loop）
 //! - [`locale`]：运行时语言（CK_LOCALE，EVT_LOCALE 在线切换）；[`theme`]：CK_THEME + theme.json
 //! - [`windows`]：12 个窗口的 kind / 尺寸表与 show / hide / toggle / close / activate
+//! - [`register_fonts`]：把编译进 exe 的两款字体（正文 quickcaps-funkey、等宽 Source Code Pro）注册给 NSH
 //!
 //! 引擎契约不变：`SOCKET_PORT` / `SOCKET_TOKEN` / `CK_WINDOW` / `CK_THEME` / `CK_LOCALE`，
 //! `/qxe` `/qxb` `/qxf` 路由与 `/qxf/locale` 事件；缺端口时退回 `%APPDATA%\QuickCaps\socket.json`。
@@ -19,6 +20,24 @@ pub mod locale;
 pub mod theme;
 pub mod widgets;
 pub mod windows;
+
+/// 正文：旧版 web 界面的 `quickcaps-funkey.ttf`（4.6 KB，只有拉丁 / 数字；中文等字形由字体栈后面的
+/// Segoe UI / Microsoft YaHei UI 补）。编译进 exe，启动时 [`register_fonts`] 注册。注意字体内部的族名是
+/// `capslox`（旧版 CSS 的 `quickcaps-funkey` 只是 @font-face 的别名），theme.json 的 `font-sans` 用 `capslox`。
+pub const BODY_FONT: &[u8] = include_bytes!("../assets/fonts/quickcaps-funkey.ttf");
+/// 等宽：Source Code Pro（可变字体 200–900）。theme.json 的 `font-mono` 栈以它开头。
+pub const MONO_FONT: &[u8] = include_bytes!("../assets/fonts/SourceCodePro.ttf");
+
+/// 注册内嵌字体（在引擎线程的 `spawn` 里 await：`register_font` 的回答是字体自己的族名，theme.json 的
+/// `font-sans` / `font-mono` 按族名引用）。失败只记日志，界面退回系统字体。
+async fn register_fonts() {
+    for (name, data) in [("capslox", BODY_FONT), ("Source Code Pro", MONO_FONT)] {
+        match register_font(data).await {
+            Ok(family) => log::info!("字体已注册: {family}"),
+            Err(e) => log::warn!("字体 {name} 未注册，退回系统字体: {e}"),
+        }
+    }
+}
 
 use nsh_core::{
     access::{Capabilities, WindowsGrant},
@@ -71,6 +90,8 @@ pub fn App() -> impl IntoElement {
     // 放到任务里开：open_window 会写信号，在组件体里写会让响应图在渲染中重跑（NSH 会警告）。
     let startup = windows::startup_window();
     spawn(async move {
+        // 先注册内嵌字体再开第一个窗口：第一帧就是正文字体，不先闪一下系统字体
+        register_fonts().await;
         if let Err(e) = windows::open_startup(&startup) {
             log::error!("打开启动窗口 {startup} 失败: {e}");
         }
@@ -185,5 +206,21 @@ mod tests {
         ))
         .expect("headless 启动");
         let _ = app.screen();
+    }
+
+    #[test]
+    fn embedded_fonts_are_named_by_the_theme() {
+        // 两款都是 TrueType（sfnt 版本 0x00010000）。注册回答的族名是字体内部名（ui.log「字体已注册: capslox」
+        // /「Source Code Pro」；旧版 CSS 的 quickcaps-funkey 只是别名）；theme.json 的两个字体栈以它们开头，
+        // 后面的系统字体补缺的字形。
+        for data in [BODY_FONT, MONO_FONT] {
+            assert_eq!(&data[..4], &[0, 1, 0, 0], "TrueType 1.0");
+        }
+        let theme = theme::load().expect("theme.json 有效");
+        let sans = theme.font_sans.as_deref().unwrap_or_default();
+        let mono = theme.font_mono.as_deref().unwrap_or_default();
+        assert!(sans.starts_with("capslox, "), "font-sans: {sans:?}");
+        assert!(mono.starts_with("Source Code Pro, "), "font-mono: {mono:?}");
+        assert!(sans.contains("Microsoft YaHei UI") && mono.contains("Microsoft YaHei UI"), "中文要有系统字体兜底");
     }
 }

@@ -1,4 +1,4 @@
-//! 与引擎（QuickCaps.exe）的 WebSocket 通信：移植自旧 Tauri 版 lib.rs 的 `IpcState::request` / `connect_loop`。
+//! 与引擎（QuickCaps.exe）的 WebSocket 通信：移植自旧版 lib.rs 的 `IpcState::request` / `connect_loop`。
 //!
 //! 线程模型（与旧版的区别）：NSH 的 `run_app` 在自己的 UI 线程（也就是引擎线程）上跑且永不返回，
 //! 那条线程不能阻塞、也没有 tokio 运行时；所以 tokio 运行时放独立线程，UI 侧只拿一个 [`IpcHandle`]：

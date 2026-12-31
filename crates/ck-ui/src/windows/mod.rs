@@ -1,5 +1,5 @@
 //! 12 个窗口的注册表：每个窗口的 NSH `WindowKind` / 默认尺寸 / 属性，以及 show / hide / toggle / close / activate。
-//! 语义与旧 Tauri 版 `apply_window_action` 一致：hide / close 绝不隐式建窗；show / toggle / activate 会；
+//! 语义与旧版 `apply_window_action` 一致：hide / close 绝不隐式建窗；show / toggle / activate 会；
 //! 浮层（hud / toast / which-key / cheat-sheet）显示时绝不抢焦点。
 //!
 //! NSH 窗口模型 v2 的用法：根组件不声明 `window()`（宿主窗口永不显示），所有窗口都用 `open_window()` 开，
@@ -12,7 +12,9 @@
 //!   空白处照旧穿透；
 //! - cheat-sheet / clipboard / keyboard-map → `Panel`：浮在普通窗口之上、`activate: false`（显示时不激活），
 //!   显式 `taskbar: true` 保持旧版「在任务栏有按钮」的行为；
-//! - command-pad → `Popup`：无边框、Escape / 失焦关闭、会激活（命令面板要收键盘输入，和旧版一致）；
+//! - command-pad → `Popup`：无边框、会激活（命令面板要收键盘输入，和旧版一致）；Escape 关，但 **失焦不关**
+//!   （`close_on_blur: false`：NSH 的 Popup 默认像菜单一样点到别处就关，旧版面板点别的应用也留着，
+//!   只有 Escape 或执行命令才关）；
 //! - app-info → `Dialog`：关于框，Escape 关、不进任务栏，浮层级别（旧版 always_on_top）；
 //! - preferences / edit-keymap / apps / ipc-debug → `Normal`。
 //!
@@ -86,6 +88,14 @@ fn which_key_box_none() -> WindowAttributes {
     attributes
 }
 
+/// 命令面板：Popup 的「失焦即关」是 NSH 给菜单 / 下拉的默认值，旧版面板点别的应用也留着
+/// （只有 Escape 或执行命令才关），所以关掉；Escape 仍由 Popup 默认值处理。
+fn command_pad_stays_open() -> WindowAttributes {
+    let mut attributes = WindowAttributes::default();
+    attributes.close_on_blur = Some(false);
+    attributes
+}
+
 /// 全部窗口。顺序即 `open_names()` 的顺序。
 pub const WINDOWS: &[WindowSpec] = &[
     WindowSpec { name: "preferences", kind: WindowKind::Normal, width: 1000.0, height: 700.0, attributes: plain, center: true },
@@ -96,7 +106,7 @@ pub const WINDOWS: &[WindowSpec] = &[
     WindowSpec { name: "hud", kind: WindowKind::Overlay, width: 320.0, height: 72.0, attributes: plain, center: false },
     WindowSpec { name: "toast", kind: WindowKind::Overlay, width: 360.0, height: 84.0, attributes: plain, center: false },
     WindowSpec { name: "keyboard-map", kind: WindowKind::Panel, width: 900.0, height: 560.0, attributes: panel_in_taskbar, center: true },
-    WindowSpec { name: "command-pad", kind: WindowKind::Popup, width: 680.0, height: 520.0, attributes: plain, center: true },
+    WindowSpec { name: "command-pad", kind: WindowKind::Popup, width: 680.0, height: 520.0, attributes: command_pad_stays_open, center: true },
     WindowSpec { name: "ipc-debug", kind: WindowKind::Normal, width: 1080.0, height: 720.0, attributes: plain, center: true },
     WindowSpec { name: "which-key", kind: WindowKind::Overlay, width: 460.0, height: 300.0, attributes: which_key_box_none, center: true },
     WindowSpec { name: "apps", kind: WindowKind::Normal, width: 860.0, height: 660.0, attributes: plain, center: true },
@@ -353,6 +363,19 @@ mod tests {
         assert_eq!(canonical_window("CheatSheet"), "cheat-sheet");
         assert_eq!(canonical_window("AppInfo"), "app-info");
         assert_eq!(spec("CommandPad").unwrap().kind, WindowKind::Popup);
+    }
+
+    #[test]
+    fn command_pad_keeps_open_when_it_loses_focus() {
+        // Popup 默认 close on blur（像菜单）；旧版命令面板点别的应用不关 → 显式关掉，Escape 照旧
+        let spec = spec("command-pad").unwrap();
+        let attrs = WindowAttributes::resolve(spec.kind, &(spec.attributes)());
+        assert_eq!(attrs.close_on_blur, Some(false));
+        assert_eq!(attrs.close_on_escape, Some(true));
+        // 其余窗口不改 Popup 的默认值（没有别的 Popup）
+        for other in WINDOWS.iter().filter(|w| w.name != "command-pad") {
+            assert_ne!(other.kind, WindowKind::Popup, "{}", other.name);
+        }
     }
 
     #[test]
