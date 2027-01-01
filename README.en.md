@@ -4,6 +4,20 @@
 
 **QuickCaps** is a Windows keyboard enhancement tool: **CapsLock as a modifier** + layers + custom key mappings + window bindings + clipboard history + cheat sheet / HUD / keyboard map.
 
+## Screenshots
+
+All screenshots below are from the v1.1.0 NSH native UI (Chinese, light theme), rendered directly by the UI process with no WebView.
+
+![Preferences (General)](docs/screenshots/preferences-general.png)
+
+| Cheat Sheet | Keyboard Map |
+|---|---|
+| ![Cheat Sheet](docs/screenshots/cheat-sheet.png) | ![Keyboard Map](docs/screenshots/keyboard-map.png) |
+
+| Edit Keymap | About |
+|---|---|
+| ![Edit Keymap](docs/screenshots/edit-keymap.png) | ![About](docs/screenshots/about.png) |
+
 ```
 quickcaps/
 ├─ assets/                    # SVG icon sources

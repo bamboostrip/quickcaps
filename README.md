@@ -4,6 +4,20 @@
 
 **快键 QuickCaps** 是 Windows 键盘增强工具：**CapsLock 作为修饰键** + 层 + 自定义键位 + 窗口绑定 + 剪贴板历史 + 速查表 / HUD / 键盘图。
 
+## 截图
+
+以下截图来自 v1.1.0 的 NSH 原生界面（中文、浅色主题），全部由界面进程直接渲染，没有 WebView。
+
+![偏好设置（通用）](docs/screenshots/preferences-general.png)
+
+| 快捷键速查表 | 键盘图 |
+|---|---|
+| ![快捷键速查表](docs/screenshots/cheat-sheet.png) | ![键盘图](docs/screenshots/keyboard-map.png) |
+
+| 编辑键位 | 关于 |
+|---|---|
+| ![编辑键位](docs/screenshots/edit-keymap.png) | ![关于](docs/screenshots/about.png) |
+
 ```
 quickcaps/
 ├─ assets/                    # SVG 图标源文件
